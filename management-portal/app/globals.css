@@ -1,0 +1,174 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  /* MIVA brand palette */
+  --color-brand-navy: #082339;
+  --color-brand-navy-light: #123a5c;
+  --color-brand-navy-mid: #0d2c48;
+  --color-brand-tan: #bd9e7f;
+  --color-brand-tan-light: #d4bda3;
+  --radius-lg: var(--radius);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: calc(var(--radius) - 4px);
+  --font-sans: "Manrope", system-ui, sans-serif;
+  --animate-accordion-down: accordion-down 0.2s ease-out;
+  --animate-accordion-up: accordion-up 0.2s ease-out;
+}
+
+:root {
+  /* Soft, slightly cool gray — distinct from the white cards sitting on top of it
+     (matches the separation in the MIVA SIS / ShiftDove console references). */
+  --background: oklch(0.965 0.005 255);
+  --foreground: #082339;
+  --card: oklch(1 0 0);
+  --card-foreground: #082339;
+  --popover: oklch(1 0 0);
+  --popover-foreground: #082339;
+  /* Primary: MIVA navy */
+  --primary: #082339;
+  --primary-foreground: #ffffff;
+  --secondary: oklch(0.94 0.006 255);
+  --secondary-foreground: #082339;
+  --muted: oklch(0.94 0.006 255);
+  --muted-foreground: oklch(0.5 0.02 250);
+  /* Accent: MIVA tan/gold */
+  --accent: #bd9e7f;
+  --accent-foreground: #082339;
+  --destructive: oklch(0.577 0.245 27.325);
+  --destructive-foreground: oklch(0.985 0 0);
+  --success: oklch(0.62 0.15 145);
+  --success-foreground: #ffffff;
+  --warning: oklch(0.75 0.17 75);
+  --warning-foreground: #082339;
+  --border: oklch(0.905 0.007 255);
+  --input: oklch(0.905 0.007 255);
+  --ring: #082339;
+  --radius: 0.625rem;
+  /* Subtle elevation for cards/panels sitting on the gray background. */
+  --shadow-card: 0 1px 2px rgba(8, 35, 57, 0.04), 0 1px 3px rgba(8, 35, 57, 0.05);
+  --shadow-elevated: 0 4px 6px rgba(8, 35, 57, 0.04), 0 10px 24px rgba(8, 35, 57, 0.08);
+  /* Sidebar: MIVA navy — brand-consistent admin mode */
+  --sidebar: #082339;
+  --sidebar-foreground: #ffffff;
+  --sidebar-accent: #123a5c;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: rgba(255, 255, 255, 0.08);
+  --sidebar-ring: #bd9e7f;
+  /* Chart palette */
+  --chart-1: 203 66% 14%;
+  --chart-2: 30 33% 62%;
+  --chart-3: 142 71% 40%;
+  --chart-4: 217 91% 55%;
+  --chart-5: 0 84% 58%;
+}
+
+.dark {
+  --background: oklch(0.16 0.02 250);
+  --foreground: oklch(0.98 0 0);
+  --card: oklch(0.2 0.02 250);
+  --card-foreground: oklch(0.98 0 0);
+  --popover: oklch(0.2 0.02 250);
+  --popover-foreground: oklch(0.98 0 0);
+  --primary: #123a5c;
+  --primary-foreground: #ffffff;
+  --secondary: oklch(0.27 0.01 250);
+  --secondary-foreground: oklch(0.98 0 0);
+  --muted: oklch(0.27 0.01 250);
+  --muted-foreground: oklch(0.7 0.01 250);
+  --accent: #bd9e7f;
+  --accent-foreground: #082339;
+  --destructive: oklch(0.704 0.191 22.216);
+  --destructive-foreground: oklch(0.985 0 0);
+  --success: oklch(0.65 0.15 145);
+  --success-foreground: #082339;
+  --warning: oklch(0.78 0.16 75);
+  --warning-foreground: #082339;
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: #123a5c;
+  --sidebar: #051726;
+  --sidebar-foreground: #ffffff;
+  --sidebar-accent: #082339;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: rgba(255, 255, 255, 0.06);
+  --sidebar-ring: #bd9e7f;
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+  }
+}
+
+@layer utilities {
+  .shadow-card {
+    box-shadow: var(--shadow-card);
+  }
+  .shadow-elevated {
+    box-shadow: var(--shadow-elevated);
+  }
+}
+
+@keyframes accordion-down {
+  from { height: 0; }
+  to { height: var(--radix-accordion-content-height); }
+}
+
+@keyframes accordion-up {
+  from { height: var(--radix-accordion-content-height); }
+  to { height: 0; }
+}
+
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

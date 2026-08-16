@@ -1,0 +1,709 @@
+// MIVA University — Examination & CBT Centre Management Platform
+// Prisma schema — Phase 1 foundation (see /docs/FEATURES.md for scope notes)
+//
+// Design notes:
+// - snake_case columns/tables via @map/@@map (matches project convention).
+// - UUID primary keys throughout.
+// - Platform Admin permissions are stored as a string[] on User rather than a
+//   full Role/Permission join-table graph — scaled down for MVP per spec
+//   section 47. Revisit if per-org custom role composition is needed later.
+// - MVP assumes ONE exam attempt per student per exam (spec section 89 lists
+//   "multiple attempts" as a post-MVP feature) — enforced via a unique
+//   constraint on ExamSession(examId, studentId).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Identity & Access
+// ─────────────────────────────────────────────────────────────────────────
+
+model User {
+  id                  String     @id @default(uuid())
+  name                String
+  email               String     @unique
+  passwordHash        String     @map("password_hash")
+  role                UserRole   @default(PLATFORM_ADMIN)
+  /// Fine-grained permission slugs for PLATFORM_ADMIN (e.g. "centre.create").
+  /// SUPER_ADMIN implicitly has every permission and ignores this list.
+  permissions         String[]   @default([])
+  status              UserStatus @default(ACTIVE)
+  mustChangePassword  Boolean    @default(false) @map("must_change_password")
+  lastLoginAt         DateTime?  @map("last_login_at")
+  failedLoginAttempts Int        @default(0) @map("failed_login_attempts")
+  lockedUntil         DateTime?  @map("locked_until")
+  createdAt           DateTime   @default(now()) @map("created_at")
+  updatedAt           DateTime   @updatedAt @map("updated_at")
+
+  centreMemberships CentreUser[]
+  refreshTokens     RefreshToken[]
+  auditLogs         AuditLog[]      @relation("ActorAuditLogs")
+  exportJobs        ExportJob[]
+  notifications     Notification[]
+
+  @@index([role])
+  @@index([status])
+  @@map("users")
+}
+
+enum UserRole {
+  SUPER_ADMIN
+  PLATFORM_ADMIN
+  CENTRE_ADMIN
+
+  @@map("user_role")
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  INACTIVE
+
+  @@map("user_status")
+}
+
+/// Links a CENTRE_ADMIN user to the centre(s) they are scoped to.
+model CentreUser {
+  id       String @id @default(uuid())
+  centreId String @map("centre_id")
+  userId   String @map("user_id")
+  role     String @default("centre_admin")
+
+  centre Centre @relation(fields: [centreId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([centreId, userId])
+  @@index([userId])
+  @@map("centre_users")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Centres
+// ─────────────────────────────────────────────────────────────────────────
+
+model Centre {
+  id                   String       @id @default(uuid())
+  /// Human-facing unique ID, e.g. CBT-LAG-00027 — generated server-side.
+  centreId             String       @unique @map("centre_id")
+  name                 String
+  organisationName     String?      @map("organisation_name")
+  state                String
+  city                 String
+  address              String
+  latitude             Decimal?     @db.Decimal(9, 6)
+  longitude            Decimal?     @db.Decimal(9, 6)
+  contactName          String       @map("contact_name")
+  contactPhone         String       @map("contact_phone")
+  contactEmail         String       @map("contact_email")
+  declaredCapacity     Int          @map("declared_capacity")
+  maxConcurrentDevices Int          @map("max_concurrent_devices")
+  status               CentreStatus @default(PENDING)
+  /// Centre-level login credential (separate principal from User).
+  passwordHash         String       @map("password_hash")
+  mustChangePassword   Boolean      @default(true) @map("must_change_password")
+  failedLoginAttempts  Int          @default(0) @map("failed_login_attempts")
+  lockedUntil          DateTime?    @map("locked_until")
+  createdAt            DateTime     @default(now()) @map("created_at")
+  updatedAt            DateTime     @updatedAt @map("updated_at")
+
+  centreUsers    CentreUser[]
+  devices        Device[]
+  deviceSessions DeviceSession[]
+  examCentres    ExamCentre[]
+  examSessions   ExamSession[]
+  refreshTokens  RefreshToken[]
+  centreSelections StudentCentreSelection[]
+  operationalAlerts    OperationalAlert[]
+  notifications        Notification[]
+
+  @@index([state])
+  @@index([city])
+  @@index([status])
+  @@map("centres")
+}
+
+enum CentreStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+  INACTIVE
+
+  @@map("centre_status")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Devices
+// ─────────────────────────────────────────────────────────────────────────
+
+model Device {
+  id               String       @id @default(uuid())
+  /// Privacy-conscious persistent client identifier (not the IP address).
+  deviceIdentifier String       @unique @map("device_identifier")
+  centreId         String       @map("centre_id")
+  metadata         Json?
+  firstSeenAt      DateTime     @default(now()) @map("first_seen_at")
+  lastSeenAt       DateTime     @default(now()) @map("last_seen_at")
+  status           DeviceStatus @default(OFFLINE)
+
+  centre         Centre          @relation(fields: [centreId], references: [id], onDelete: Cascade)
+  deviceSessions DeviceSession[]
+
+  @@index([centreId])
+  @@index([status])
+  @@map("devices")
+}
+
+enum DeviceStatus {
+  CONNECTING
+  ONLINE
+  IN_EXAMINATION
+  IDLE
+  OFFLINE
+  BLOCKED
+
+  @@map("device_status")
+}
+
+model DeviceSession {
+  id              String              @id @default(uuid())
+  deviceId        String              @map("device_id")
+  centreId        String              @map("centre_id")
+  connectedAt     DateTime            @default(now()) @map("connected_at")
+  disconnectedAt  DateTime?           @map("disconnected_at")
+  lastHeartbeatAt DateTime            @default(now()) @map("last_heartbeat_at")
+  status          DeviceSessionStatus @default(CONNECTING)
+  ipAddress       String?             @map("ip_address")
+  userAgent       String?             @map("user_agent")
+
+  device       Device        @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  centre       Centre        @relation(fields: [centreId], references: [id], onDelete: Cascade)
+  examSessions ExamSession[]
+
+  @@index([deviceId])
+  @@index([centreId])
+  @@index([status])
+  @@map("device_sessions")
+}
+
+enum DeviceSessionStatus {
+  CONNECTING
+  ONLINE
+  IN_EXAMINATION
+  IDLE
+  OFFLINE
+  BLOCKED
+
+  @@map("device_session_status")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Examinations
+// ─────────────────────────────────────────────────────────────────────────
+
+/// A dated examination window (centre selection is per PERIOD, not per exam).
+/// Students pick ONE writing centre per period; the choice applies to every exam
+/// in the period and, once made, only an admin can change it (spec section 96).
+model ExamPeriod {
+  id        String   @id @default(uuid())
+  name      String
+  /// The period is "current" (and student-selectable) while now ∈ [startsAt, endsAt).
+  startsAt  DateTime @map("starts_at")
+  endsAt    DateTime @map("ends_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  exams      Exam[]
+  selections StudentCentreSelection[]
+  homePreferences StudentHomePreference[]
+
+  @@index([startsAt, endsAt])
+  @@map("exam_periods")
+}
+
+model Exam {
+  id               String               @id @default(uuid())
+  code             String               @unique
+  name             String
+  description      String?
+  instructions     String?
+  scheduledStartAt DateTime             @map("scheduled_start_at")
+  scheduledEndAt   DateTime             @map("scheduled_end_at")
+  durationSeconds  Int                  @map("duration_seconds")
+  maxScore         Int?                 @map("max_score")
+  passMark         Int?                 @map("pass_mark")
+  availabilityMode ExamAvailabilityMode @default(SELECTED_CENTRES) @map("availability_mode")
+  status           ExamStatus           @default(DRAFT)
+  /// Bumped whenever the live question set is replaced (immutability — spec section 18).
+  version          Int                  @default(1)
+  /// Per-examination bypass: when on, any student may write at any centre (spec section 96.4).
+  bypassCentreClearance    Boolean    @default(false) @map("bypass_centre_clearance")
+  /// Exam period this exam belongs to (centre selection is per period). Optional for
+  /// exams that predate periods; such exams have no selection step.
+  periodId         String?              @map("period_id")
+  createdAt        DateTime             @default(now()) @map("created_at")
+  updatedAt        DateTime             @updatedAt @map("updated_at")
+
+  examCentres           ExamCentre[]
+  examQuestions         ExamQuestion[]
+  examSessions          ExamSession[]
+  operationalAlerts     OperationalAlert[]
+  period                ExamPeriod?       @relation(fields: [periodId], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@index([scheduledStartAt])
+  @@index([periodId])
+  @@map("exams")
+}
+
+enum ExamStatus {
+  DRAFT
+  SCHEDULED
+  LIVE
+  PAUSED
+  CLOSED
+  ARCHIVED
+
+  @@map("exam_status")
+}
+
+enum ExamAvailabilityMode {
+  ALL_ACTIVE_CENTRES
+  SELECTED_CENTRES
+
+  @@map("exam_availability_mode")
+}
+
+/// Explicit examination-centre assignment (spec section 14-15).
+model ExamCentre {
+  id       String  @id @default(uuid())
+  examId   String  @map("exam_id")
+  centreId String  @map("centre_id")
+  enabled  Boolean @default(true)
+  /// Optional exam-specific device cap at this centre (<= centre capacity).
+  capacity Int?
+
+  exam   Exam   @relation(fields: [examId], references: [id], onDelete: Cascade)
+  centre Centre @relation(fields: [centreId], references: [id], onDelete: Cascade)
+
+  @@unique([examId, centreId])
+  @@index([examId])
+  @@index([centreId])
+  @@map("exam_centres")
+}
+
+model ExamQuestion {
+  id             String       @id @default(uuid())
+  examId         String       @map("exam_id")
+  questionNumber Int          @map("question_number")
+  questionType   QuestionType @map("question_type")
+  questionText   String       @map("question_text")
+  options        Json?
+  correctAnswer  String       @map("correct_answer")
+  marks          Int
+  /// Matches the owning Exam.version at import time — old versions are kept, not overwritten.
+  version        Int          @default(1)
+
+  exam    Exam         @relation(fields: [examId], references: [id], onDelete: Cascade)
+  answers ExamAnswer[]
+
+  @@unique([examId, version, questionNumber])
+  @@index([examId])
+  @@map("exam_questions")
+}
+
+enum QuestionType {
+  SINGLE_CHOICE
+  MULTIPLE_CHOICE
+  TRUE_FALSE
+  SHORT_ANSWER
+
+  @@map("question_type")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Students & Sessions
+// ─────────────────────────────────────────────────────────────────────────
+
+model Student {
+  id                String        @id @default(uuid())
+  studentIdentifier String        @unique @map("student_identifier")
+  name              String
+  email             String?
+  passwordHash      String        @map("password_hash")
+  status            StudentStatus @default(ACTIVE)
+  /// First-run/temp credentials must be rotated — mirrored from User/Centre for consistency.
+  mustChangePassword  Boolean   @default(false) @map("must_change_password")
+  failedLoginAttempts Int       @default(0) @map("failed_login_attempts")
+  lockedUntil         DateTime? @map("locked_until")
+  lastLoginAt         DateTime? @map("last_login_at")
+  createdAt         DateTime      @default(now()) @map("created_at")
+  updatedAt         DateTime      @updatedAt @map("updated_at")
+
+  examSessions         ExamSession[]
+  centreSelections     StudentCentreSelection[]
+  homePreferences      StudentHomePreference[]
+  refreshTokens        RefreshToken[]
+
+  @@map("students")
+}
+
+enum StudentStatus {
+  ACTIVE
+  SUSPENDED
+  INACTIVE
+
+  @@map("student_status")
+}
+
+enum StudentCentreSelectionSource {
+  /// Picked by the student themselves while the exam period is current (spec section 96.1).
+  SELF_SELECTED
+  /// Written by a Platform/Super Admin manual override (spec section 96.3) — student can no longer self-change it.
+  ADMIN_REASSIGNED
+
+  @@map("student_centre_selection_source")
+}
+
+/// A student's intended writing centre for ONE exam period (spec section 96 —
+/// one selection per student per period, applied to every exam in that period).
+/// Once made it sticks; only an admin override can change it.
+model StudentCentreSelection {
+  id            String                          @id @default(uuid())
+  studentId     String                          @map("student_id")
+  periodId      String                          @map("period_id")
+  centreId      String                          @map("centre_id")
+  source        StudentCentreSelectionSource    @default(SELF_SELECTED) @map("source")
+  selectedAt    DateTime                        @default(now()) @map("selected_at")
+  /// Required on the ADMIN_REASSIGNED path (spec section 73) — every override needs a recorded reason.
+  reassignedReason String?                      @map("reassigned_reason")
+  reassignedAt     DateTime?                    @map("reassigned_at")
+
+  student Student   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  period  ExamPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  centre  Centre    @relation(fields: [centreId], references: [id], onDelete: Cascade)
+
+  /// MVP: one selection per student per period.
+  @@unique([studentId, periodId])
+  @@index([periodId])
+  @@index([centreId])
+  @@map("student_centre_selections")
+}
+
+/// A student's declared intent to write from home for ONE exam period.
+/// Row existence == HOME (the "where will you write?" pending task). Mutually
+/// exclusive with a StudentCentreSelection — the student picks exactly one
+/// location mode per period, and once declared it sticks (only admin
+/// intervention changes it). Remote sessions are authorized off this row.
+model StudentHomePreference {
+  id        String   @id @default(uuid())
+  studentId String   @map("student_id")
+  periodId  String   @map("period_id")
+  note      String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  student Student    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  period  ExamPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, periodId])
+  @@index([periodId])
+  @@map("student_home_preferences")
+}
+
+model ExamSession {
+  id              String            @id @default(uuid())
+  examId          String            @map("exam_id")
+  studentId       String            @map("student_id")
+  centreId        String?           @map("centre_id")
+  deviceSessionId String?           @map("device_session_id")
+  locationType    LocationType      @map("location_type")
+  startedAt       DateTime          @default(now()) @map("started_at")
+  expectedEndAt   DateTime          @map("expected_end_at")
+  endedAt         DateTime?         @map("ended_at")
+  status          ExamSessionStatus @default(IN_PROGRESS)
+  score           Int?
+
+  exam          Exam           @relation(fields: [examId], references: [id])
+  student       Student        @relation(fields: [studentId], references: [id])
+  centre        Centre?        @relation(fields: [centreId], references: [id])
+  deviceSession DeviceSession? @relation(fields: [deviceSessionId], references: [id])
+  answers       ExamAnswer[]
+
+  /// MVP: one attempt per student per exam (see file header note).
+  @@unique([examId, studentId])
+  @@index([examId])
+  @@index([studentId])
+  @@index([centreId])
+  @@index([status])
+  @@index([startedAt])
+  @@map("exam_sessions")
+}
+
+enum LocationType {
+  REMOTE
+  CBT_CENTRE
+
+  @@map("location_type")
+}
+
+enum ExamSessionStatus {
+  IN_PROGRESS
+  SUBMITTED
+  TIME_EXPIRED
+  DISCONNECTED
+  ABANDONED
+  TERMINATED
+
+  @@map("exam_session_status")
+}
+
+model ExamAnswer {
+  id            String   @id @default(uuid())
+  examSessionId String   @map("exam_session_id")
+  questionId    String   @map("question_id")
+  answer        String?
+  answeredAt    DateTime @default(now()) @map("answered_at")
+
+  examSession ExamSession  @relation(fields: [examSessionId], references: [id], onDelete: Cascade)
+  question    ExamQuestion @relation(fields: [questionId], references: [id])
+
+  @@unique([examSessionId, questionId])
+  @@index([examSessionId])
+  @@map("exam_answers")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Platform infrastructure
+// ─────────────────────────────────────────────────────────────────────────
+
+model AuditLog {
+  id            String   @id @default(uuid())
+  actorId       String?  @map("actor_id")
+  /// "user" | "centre" | "system" — who performed the action.
+  actorType     String?  @map("actor_type")
+  action        String
+  entityType    String   @map("entity_type")
+  entityId      String?  @map("entity_id")
+  metadata      Json?
+  previousValue Json?    @map("previous_value")
+  newValue      Json?    @map("new_value")
+  ipAddress     String?  @map("ip_address")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  actor User? @relation("ActorAuditLogs", fields: [actorId], references: [id])
+
+  @@index([actorId])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+/// Hashed refresh tokens for the User, Centre and Student principals — enables
+/// session revocation (spec section 10) without keeping raw tokens at rest.
+model RefreshToken {
+  id        String    @id @default(uuid())
+  userId    String?   @map("user_id")
+  centreId  String?   @map("centre_id")
+  studentId String?   @map("student_id")
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+  ipAddress String?   @map("ip_address")
+  userAgent String?   @map("user_agent")
+
+  user    User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  centre  Centre?  @relation(fields: [centreId], references: [id], onDelete: Cascade)
+  student Student? @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([centreId])
+  @@index([studentId])
+  @@map("refresh_tokens")
+}
+
+enum OperationalAlertType {
+  /// A centre or exam-centre hit its concurrent capacity while candidates were still arriving.
+  CAPACITY_REACHED
+  /// The number of free devices at a centre dropped below the configured threshold.
+  LOW_AVAILABILITY
+  /// A sweep reconciled many devices at once — a network/centre-wide event (spec section 50).
+  MASS_DISCONNECTION
+  /// Device count on a centre diverged unexpectedly from declared capacity.
+  UNEXPECTED_DEVICE_COUNT
+  /// Anything exam-level that warrants a human eye (e.g. an active session terminated).
+  EXAMINATION_INCIDENT
+
+  @@map("operational_alert_type")
+}
+
+enum OperationalAlertSeverity {
+  INFO
+  WARNING
+  CRITICAL
+
+  @@map("operational_alert_severity")
+}
+
+enum ReportType {
+  EXAMINATION_SUMMARY
+  CENTRE_ATTENDANCE
+  CENTRE_UTILISATION
+  UNIQUE_STUDENTS
+
+  @@map("report_type")
+}
+
+enum ExportFormat {
+  CSV
+  XLSX
+
+  @@map("export_format")
+}
+
+enum ExportStatus {
+  QUEUED
+  PROCESSING
+  READY
+  FAILED
+
+  @@map("export_status")
+}
+
+/// Async report export jobs (spec sections 46-47): "Export requested." →
+/// "Export ready." Large exports are generated off the request path by an
+/// in-process worker (a local-disk stand-in for the BullMQ+object-storage
+/// design — see docs/FEATURES.md Phase 7 "design decisions").
+model ExportJob {
+  id           String       @id @default(uuid())
+  reportType   ReportType   @map("report_type")
+  format       ExportFormat @default(CSV)
+  /// Report-specific filters serialized at request time (examId, centreId, from, to, by…).
+  params       Json?
+  status       ExportStatus @default(QUEUED)
+  requestedById String?     @map("requested_by_id")
+  filePath     String?      @map("file_path")
+  fileName     String?      @map("file_name")
+  mimeType     String?      @map("mime_type")
+  sizeBytes    Int?         @map("size_bytes")
+  rowCount     Int?         @map("row_count")
+  errorMessage String?      @map("error_message")
+  requestedAt  DateTime     @default(now()) @map("requested_at")
+  startedAt    DateTime?    @map("started_at")
+  completedAt  DateTime?    @map("completed_at")
+  /// Configurable retention window (EXPORT_RETENTION_HOURS) — a sweep deletes
+  /// the file + row once this passes (spec section 51).
+  expiresAt    DateTime?    @map("expires_at")
+
+  requestedBy User? @relation(fields: [requestedById], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@index([requestedById])
+  @@index([requestedAt])
+  @@map("export_jobs")
+}
+
+/// Operational alerts derived from device/exam events (spec section 50) — a
+/// read model for the monitoring dashboard, never the source of truth.
+model OperationalAlert {
+  id        String                  @id @default(uuid())
+  type      OperationalAlertType    @map("type")
+  severity  OperationalAlertSeverity @default(WARNING) @map("severity")
+  /// Centre the alert concerns (null for platform-wide alerts).
+  centreId  String?                 @map("centre_id")
+  /// Exam the alert concerns (null when the alert is device/centre-level).
+  examId    String?                 @map("exam_id")
+  message   String
+  metadata  Json?
+  /// One open alert per (type, centre, exam) until acknowledged — a debounce,
+  /// not a history of every firing (see MonitoringAlertsService).
+  acknowledgedAt DateTime?          @map("acknowledged_at")
+  acknowledgedBy String?            @map("acknowledged_by")
+  createdAt     DateTime            @default(now()) @map("created_at")
+
+  centre Centre? @relation(fields: [centreId], references: [id], onDelete: Cascade)
+  exam   Exam?   @relation(fields: [examId], references: [id], onDelete: Cascade)
+
+  @@index([type, centreId, examId])
+  @@index([createdAt])
+  @@map("operational_alerts")
+}
+
+enum NotificationChannel {
+  IN_APP
+  EMAIL
+  SMS
+
+  @@map("notification_channel")
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+
+  @@map("notification_status")
+}
+
+/// The kinds of operational notification the platform can raise (spec section
+/// 49). The alert-derived types mirror OperationalAlertType; the lifecycle
+/// types (EXAM_*, STUDENT_*) are reserved for event-driven exam/student
+/// notifications that future phases wire up.
+enum NotificationType {
+  CENTRE_ONLINE
+  CENTRE_OFFLINE
+  CAPACITY_REACHED
+  DEVICE_AVAILABILITY
+  DEVICE_COUNT
+  DEVICE_DISCONNECTED
+  MASS_DISCONNECTION
+  EXAM_STARTED
+  EXAM_ENDED
+  EXAM_PAUSED
+  STUDENT_STARTED
+  STUDENT_SUBMITTED
+  INCIDENT
+  SYSTEM
+
+  @@map("notification_type")
+}
+
+/// A delivered-or-pending notification for a single recipient (spec section
+/// 49/88). One row per (recipient, channel): an alert fan-out to three
+/// platform admins creates three IN_APP rows plus, when configured, EMAIL/SMS
+/// rows. In-app delivery is the row itself + the WebSocket `notification:created`
+/// event; EMAIL/SMS rows record the outbound dispatch and its result. Never a
+/// source of truth — notifications are a read model over real events.
+model Notification {
+  id               String             @id @default(uuid())
+  type             NotificationType
+  channel          NotificationChannel
+  status           NotificationStatus @default(PENDING)
+  title            String
+  body             String
+  metadata         Json?
+  /// The admin this notification is addressed to (null for centre-contact SMS).
+  recipientUserId  String?            @map("recipient_user_id")
+  /// Centre this notification concerns (scopes WS fan-out + SMS recipient).
+  recipientCentreId String?           @map("recipient_centre_id")
+  readAt           DateTime?          @map("read_at")
+  deliveredAt      DateTime?          @map("delivered_at")
+  failedAt         DateTime?          @map("failed_at")
+  errorMessage     String?            @map("error_message")
+  provider         String?
+  createdAt        DateTime           @default(now()) @map("created_at")
+  updatedAt        DateTime           @updatedAt @map("updated_at")
+
+  recipientUser   User?    @relation(fields: [recipientUserId], references: [id], onDelete: Cascade)
+  recipientCentre Centre?  @relation(fields: [recipientCentreId], references: [id], onDelete: Cascade)
+
+  @@index([recipientUserId, readAt])
+  @@index([recipientCentreId, readAt])
+  @@index([createdAt])
+  @@map("notifications")
+}

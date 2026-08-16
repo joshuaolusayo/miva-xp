@@ -1,0 +1,42 @@
+{
+  "name": "miva-cbt-platform",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MIVA University — Examination & CBT Centre Management Platform",
+  "workspaces": [
+    "backend",
+    "management-portal",
+    "student-portal",
+    "shared"
+  ],
+  "scripts": {
+    "dev": "concurrently \"yarn dev:backend\" \"yarn dev:management\"",
+    "dev:backend": "cd backend && yarn start:dev",
+    "dev:management": "cd management-portal && yarn dev",
+    "dev:student": "cd student-portal && yarn dev",
+    "dev:all": "concurrently \"yarn dev:backend\" \"yarn dev:management\" \"yarn dev:student\"",
+    "build": "yarn build:shared && yarn build:backend && yarn build:management && yarn build:student",
+    "build:shared": "cd shared && yarn build",
+    "build:backend": "cd backend && yarn build",
+    "build:management": "cd management-portal && yarn build",
+    "build:student": "cd student-portal && yarn build",
+    "db:migrate": "cd backend && prisma migrate dev",
+    "db:deploy": "cd backend && prisma migrate deploy",
+    "db:reset": "cd backend && prisma migrate reset",
+    "db:seed": "cd backend && yarn prisma db seed",
+    "db:studio": "cd backend && prisma studio",
+    "db:generate": "cd backend && prisma generate",
+    "docker:up": "docker-compose up -d",
+    "docker:down": "docker-compose down",
+    "lint": "concurrently \"cd backend && yarn lint\" \"cd management-portal && yarn lint\" \"cd student-portal && yarn lint\"",
+    "test": "cd backend && yarn test",
+    "test:e2e": "cd backend && yarn test:e2e",
+    "predeploy": "bash scripts/pre-deploy.sh"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

@@ -1,0 +1,83 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-brand-navy: #082339;
+  --color-brand-navy-light: #123a5c;
+  --color-brand-tan: #bd9e7f;
+  --radius-lg: var(--radius);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: calc(var(--radius) - 4px);
+  --font-sans: "Manrope", system-ui, sans-serif;
+}
+
+:root {
+  /* Soft, slightly cool gray — distinct from the white cards sitting on top of it. */
+  --background: oklch(0.965 0.005 255);
+  --foreground: #082339;
+  --card: oklch(1 0 0);
+  --card-foreground: #082339;
+  --primary: #082339;
+  --primary-foreground: #ffffff;
+  --secondary: oklch(0.94 0.006 255);
+  --secondary-foreground: #082339;
+  --muted: oklch(0.94 0.006 255);
+  --muted-foreground: oklch(0.5 0.02 250);
+  --accent: #bd9e7f;
+  --accent-foreground: #082339;
+  --destructive: oklch(0.577 0.245 27.325);
+  --destructive-foreground: oklch(0.985 0 0);
+  --border: oklch(0.905 0.007 255);
+  --input: oklch(0.905 0.007 255);
+  --ring: #082339;
+  --radius: 0.75rem;
+  --shadow-card: 0 1px 2px rgba(8, 35, 57, 0.04), 0 1px 3px rgba(8, 35, 57, 0.05);
+  --shadow-elevated: 0 4px 6px rgba(8, 35, 57, 0.04), 0 10px 24px rgba(8, 35, 57, 0.08);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+  }
+}
+
+@layer utilities {
+  .shadow-card {
+    box-shadow: var(--shadow-card);
+  }
+  .shadow-elevated {
+    box-shadow: var(--shadow-elevated);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.json",
+  "comment": "Compile ONLY src so the output root is src/ -> entry is dist/main.js. Including prisma/ (seed.ts) would re-root output to dist/src/main.js and break `node dist/main`.",
+  "include": ["src/**/*"],
+  "exclude": ["node_modules", "dist", "test", "**/*spec.ts"]
+}

@@ -1,0 +1,82 @@
+# Production deployment stack for the MIVA CBT platform (spec section 80-83
+# production readiness). Run from the repo root:
+#
+#   docker-compose -f docker-compose.prod.yml up -d --build
+#
+# Secrets come from a `.env` file next to this compose file (or the shell env);
+# copy backend/.env.production.example and map the variables you need. The
+# backend refuses to boot without JWT_SECRET/JWT_REFRESH_SECRET/etc.
+#
+# After first boot, run migrations:  docker-compose -f docker-compose.prod.yml exec backend npx prisma migrate deploy
+
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-miva_cbt}
+      POSTGRES_USER: ${POSTGRES_USER:-miva_cbt}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-miva_cbt}']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    ports:
+      - '4001:4001'
+    environment:
+      NODE_ENV: production
+      PORT: 4001
+      DATABASE_URL: postgresql://${POSTGRES_USER:-miva_cbt}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-miva_cbt}
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-15m}
+      JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-30d}
+      MANAGEMENT_PORTAL_URL: ${MANAGEMENT_PORTAL_URL:-http://localhost:4000}
+      STUDENT_PORTAL_URL: ${STUDENT_PORTAL_URL:-http://localhost:4002}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-mock}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMS_PROVIDER: ${SMS_PROVIDER:-mock}
+      NOTIFICATIONS_EMAIL_ALERT_SEVERITY: ${NOTIFICATIONS_EMAIL_ALERT_SEVERITY:-CRITICAL}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://localhost:4001/api/v1/health/liveness || exit 1']
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+volumes:
+  postgres_data:
+  redis_data:
