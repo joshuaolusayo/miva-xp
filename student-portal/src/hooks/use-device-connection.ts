@@ -52,8 +52,27 @@ export function useDeviceConnection(): { status: DeviceConnectionStatus; error: 
     }
 
     setStatus('connecting');
+    // `auth` as a function (not a plain object) is re-invoked by socket.io-
+    // client before EVERY connection attempt, including its own automatic
+    // reconnects after a network blip — not just the first one. That's the
+    // whole point: a plain object would get captured once here and resent
+    // verbatim on every retry, so if the access token expired somewhere
+    // during the disconnected window (JWT_EXPIRES_IN=15m — entirely
+    // possible for a longer network hiccup), EVERY reconnect attempt would
+    // fail auth identically and forever, leaving the device stuck OFFLINE
+    // in the admin dashboard no matter how many times the network comes
+    // back or the admin refreshes their own page — refreshing the ADMIN's
+    // page can't fix a token that's stale on the DEVICE's end.
+    // ensureFreshToken() refreshes first if needed so every attempt — the
+    // very first connection and every reconnect after it — hands the server
+    // a token that's actually still valid.
     const socket = io(WS_URL, {
-      auth: { token, deviceIdentifier: getOrCreateDeviceIdentifier() },
+      auth: (cb) => {
+        api
+          .ensureFreshToken()
+          .then((freshToken) => cb({ token: freshToken, deviceIdentifier: getOrCreateDeviceIdentifier() }))
+          .catch(() => cb({ token: api.getToken(), deviceIdentifier: getOrCreateDeviceIdentifier() }));
+      },
       transports: ['websocket'],
     });
     socketRef.current = socket;

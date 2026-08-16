@@ -15,6 +15,11 @@ const WS_URL = process.env.NEXT_PUBLIC_BACKEND_URL ?? 'http://localhost:4001';
  * there is exactly one source of truth. Every new operational alert
  * (monitoring:alert) invalidates the alert feed; device-summary events
  * invalidate the centre monitoring list too.
+ *
+ * `auth` is a function, not a plain object — see use-realtime-devices.ts's
+ * doc comment for why (socket.io-client re-invokes it on every reconnect
+ * attempt, so a token that expired mid-disconnect gets refreshed before the
+ * next attempt instead of every attempt failing identically forever).
  */
 export function useRealtimeMonitoring(): void {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
@@ -22,10 +27,17 @@ export function useRealtimeMonitoring(): void {
 
   useEffect(() => {
     if (!isAuthenticated) return;
-    const token = api.getToken();
-    if (!token) return;
+    if (!api.getToken()) return;
 
-    const socket = io(WS_URL, { auth: { token }, transports: ['websocket'] });
+    const socket = io(WS_URL, {
+      auth: (cb) => {
+        api
+          .ensureFreshToken()
+          .then((token) => cb({ token }))
+          .catch(() => cb({ token: api.getToken() }));
+      },
+      transports: ['websocket'],
+    });
 
     socket.on('monitoring:alert', () => {
       queryClient.invalidateQueries({ queryKey: ['monitoring', 'alerts'] });

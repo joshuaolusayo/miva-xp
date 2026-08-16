@@ -15,11 +15,17 @@ const WS_URL = process.env.NEXT_PUBLIC_BACKEND_URL ?? 'http://localhost:4001';
  * only a "something changed, refetch" signal; actual data always comes from
  * REST via use-devices.ts, so there is exactly one source of truth.
  *
- * Known simplification: the socket authenticates once with whatever access
- * token is in memory at connect time and is never proactively
- * re-authenticated as that token rotates — acceptable for a read-only
- * monitoring feed at MVP scale. Reconnect (e.g. after a network blip) picks
- * up the current token again since this effect re-runs on auth changes.
+ * `auth` is a function, not a plain object — socket.io-client re-invokes it
+ * before every (re)connection attempt, including its own automatic
+ * reconnects after a network blip, so a token that expired while
+ * disconnected gets refreshed before the next attempt instead of that
+ * attempt (and every one after it) failing auth identically forever. This
+ * only affects how fast this feed's live "something changed" pings recover
+ * after a blip on the ADMIN's own connection — actual device/exam state
+ * always comes from a fresh REST fetch (use-devices.ts / use-monitoring.ts),
+ * so this was never why a manual page refresh could fail to clear a stuck
+ * count; that points at the DEVICE side instead (see use-device-connection.ts
+ * in student-portal, which had the same bug with much higher stakes).
  */
 export function useRealtimeDevices(): void {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
@@ -27,10 +33,17 @@ export function useRealtimeDevices(): void {
 
   useEffect(() => {
     if (!isAuthenticated) return;
-    const token = api.getToken();
-    if (!token) return;
+    if (!api.getToken()) return;
 
-    const socket = io(WS_URL, { auth: { token }, transports: ['websocket'] });
+    const socket = io(WS_URL, {
+      auth: (cb) => {
+        api
+          .ensureFreshToken()
+          .then((token) => cb({ token }))
+          .catch(() => cb({ token: api.getToken() }));
+      },
+      transports: ['websocket'],
+    });
 
     socket.on('centre:device-summary', () => {
       queryClient.invalidateQueries({ queryKey: ['devices'] });

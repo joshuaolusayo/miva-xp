@@ -4,6 +4,22 @@
 // localStorage) — see store/auth-store.ts for the persistence strategy.
 const API_BASE = '/api/v1';
 
+/** Refresh proactively if the current token expires within this many ms — covers clock drift and however long the caller takes to actually use the token it gets back. */
+const TOKEN_EXPIRY_SKEW_MS = 15_000;
+
+/** Decodes a JWT's `exp` claim without verifying the signature — client-side, purely to decide whether it's worth refreshing before use. Never trust this for anything security-relevant; the server verifies for real. */
+function getTokenExpiryMs(token: string): number | null {
+  try {
+    const payload = token.split('.')[1];
+    if (!payload) return null;
+    const json = atob(payload.replace(/-/g, '+').replace(/_/g, '/'));
+    const parsed = JSON.parse(json) as { exp?: number };
+    return typeof parsed.exp === 'number' ? parsed.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
 interface StructuredErrorBody {
   error: { code: string; message: string; details?: Record<string, unknown> };
 }
@@ -49,6 +65,24 @@ class ApiClient {
   }
 
   getToken(): string | null {
+    return this.accessToken;
+  }
+
+  /**
+   * Returns a token that's valid right now (refreshing first if the
+   * in-memory one is expired or about to be) — for callers that open a
+   * long-lived WebSocket rather than a plain REST call, since a socket only
+   * authenticates once per (re)connection attempt and can't rely on the
+   * normal request()-level 401-retry. See use-realtime-devices.ts /
+   * use-realtime-monitoring.ts.
+   */
+  async ensureFreshToken(): Promise<string | null> {
+    const current = this.accessToken;
+    const expiryMs = current ? getTokenExpiryMs(current) : null;
+    if (current && expiryMs !== null && expiryMs - Date.now() > TOKEN_EXPIRY_SKEW_MS) {
+      return current;
+    }
+    await this.tryRefresh();
     return this.accessToken;
   }
 

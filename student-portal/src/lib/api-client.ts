@@ -16,6 +16,22 @@ const API_BASE = '/api/v1';
 
 type AuthScope = 'centre' | 'student';
 
+/** Refresh proactively if the current token expires within this many ms — covers clock drift and however long the caller takes to actually use the token it gets back. */
+const TOKEN_EXPIRY_SKEW_MS = 15_000;
+
+/** Decodes a JWT's `exp` claim without verifying the signature — client-side, purely to decide whether it's worth refreshing before use. Never trust this for anything security-relevant; the server verifies for real. */
+function getTokenExpiryMs(token: string): number | null {
+  try {
+    const payload = token.split('.')[1];
+    if (!payload) return null;
+    const json = atob(payload.replace(/-/g, '+').replace(/_/g, '/'));
+    const parsed = JSON.parse(json) as { exp?: number };
+    return typeof parsed.exp === 'number' ? parsed.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
 interface StructuredErrorBody {
   error: { code: string; message: string; details?: Record<string, unknown> };
 }
@@ -69,6 +85,34 @@ class ApiClient {
 
   getActiveScope(): AuthScope {
     return this.activeScope;
+  }
+
+  /**
+   * Returns a token that's valid right now (refreshing first if the
+   * in-memory one is expired or about to be), for callers that can't rely
+   * on the normal request()-level 401-retry — chiefly the device-presence
+   * WebSocket (use-device-connection.ts). A plain REST call self-heals a
+   * stale token via that retry, but a WebSocket authenticates once per
+   * connection attempt with whatever token it's handed; if that token is
+   * already expired, the server rejects the handshake outright and
+   * Socket.IO's automatic reconnection loop keeps retrying with that exact
+   * same stale token forever — every attempt fails identically, and the
+   * device shows OFFLINE until something (a full page reload) hands it a
+   * fresh one. Calling this right before every (re)connection attempt closes
+   * that gap.
+   */
+  async ensureFreshToken(): Promise<string | null> {
+    const current = this.getToken();
+    const expiryMs = current ? getTokenExpiryMs(current) : null;
+    // No token, or we couldn't read an expiry (be conservative and refresh),
+    // or it's expired/expiring soon — try to get a better one. A decode
+    // failure or expired-with-no-token case can still fail below; that's a
+    // real "you're logged out" state, not something to paper over.
+    if (current && expiryMs !== null && expiryMs - Date.now() > TOKEN_EXPIRY_SKEW_MS) {
+      return current;
+    }
+    await this.tryRefresh();
+    return this.getToken();
   }
 
   private buildUrl(path: string, params?: RequestOptions['params']): string {
