@@ -31,7 +31,9 @@
     "lint": "concurrently \"cd backend && yarn lint\" \"cd management-portal && yarn lint\" \"cd student-portal && yarn lint\"",
     "test": "cd backend && yarn test",
     "test:e2e": "cd backend && yarn test:e2e",
-    "predeploy": "bash scripts/pre-deploy.sh"
+    "predeploy": "bash scripts/pre-deploy.sh",
+    "predeploy:full": "bash scripts/pre-deploy.sh --full",
+    "predeploy:env": "bash scripts/pre-deploy.sh --env"
   },
   "devDependencies": {
     "concurrently": "^9.1.0"

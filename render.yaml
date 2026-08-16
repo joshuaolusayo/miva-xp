@@ -1,0 +1,68 @@
+# render.yaml — Render Blueprint (Infrastructure as Code)
+# Docs: https://render.com/docs/infrastructure-as-code
+#
+# This defines the backend service declaratively so it never depends on
+# manually finding the right dropdown in the Render dashboard — Dockerfile
+# path, health check, and env var names are all set here instead. To use it:
+#   1. Render Dashboard → New → Blueprint → connect this repo.
+#   2. Render finds this file automatically and proposes the service below.
+#   3. Fill in the `sync: false` values in the dashboard (never here — this
+#      file is committed to git, so no real secret belongs in it).
+#
+# If you already created the backend as a manually-configured Web Service,
+# you can instead go to that service → Settings → and enable "Infrastructure
+# as Code" so Render starts reading from this file for future deploys — or
+# delete it and re-create via Blueprint, whichever is less disruptive.
+#
+# Health check behaviour: Render waits for GET /api/v1/health/liveness to
+# return 200 before marking a deploy successful and routing traffic to it.
+# If it returns non-200 (e.g. the container's `prisma migrate deploy` step
+# failed, so the app never started), Render cancels the deploy and keeps the
+# previous version live — no manual rollback needed.
+
+services:
+  - type: web
+    name: miva-cbt-backend
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/v1/health/liveness
+    plan: starter
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Everything below is set in Render Dashboard → Environment, not here.
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: JWT_REFRESH_SECRET
+        sync: false
+      - key: JWT_EXPIRES_IN
+        value: 15m
+      - key: JWT_REFRESH_EXPIRES_IN
+        value: 30d
+      - key: THROTTLE_TTL_MS
+        value: "60000"
+      - key: THROTTLE_LIMIT
+        value: "300"
+      - key: MANAGEMENT_PORTAL_URL
+        sync: false
+      - key: STUDENT_PORTAL_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: EMAIL_PROVIDER
+        value: mock
+      - key: SMS_PROVIDER
+        value: mock
+      - key: NOTIFICATIONS_EMAIL_ALERT_SEVERITY
+        value: CRITICAL
+      - key: GEOCODING_PROVIDER
+        value: manual
+      - key: SEED_SUPER_ADMIN_NAME
+        sync: false
+      - key: SEED_SUPER_ADMIN_EMAIL
+        sync: false
+      - key: SEED_SUPER_ADMIN_PASSWORD
+        sync: false

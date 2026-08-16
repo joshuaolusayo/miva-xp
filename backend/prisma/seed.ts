@@ -348,6 +348,57 @@ const SAMPLE_QUESTIONS: QuestionSeedInput[] = [
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 
+interface ExamPeriodSeedInput {
+  name: string;
+  startsAt: Date;
+  endsAt: Date;
+}
+
+/**
+ * Two demo periods: one already-closed period covering the historical
+ * CLOSED/ARCHIVED exams, and one CURRENT period (now falls inside its
+ * [startsAt, endsAt) window) covering the upcoming/live exams. Centre
+ * selection (spec section 96) is only actionable for a student while their
+ * exam's period is current, so the seeds below that exercise the
+ * selection/home-preference flows all attach to '2026 Semester A'.
+ */
+function buildExamPeriodSeeds(now: number): ExamPeriodSeedInput[] {
+  return [
+    {
+      name: '2025 Semester B',
+      startsAt: new Date(now - 60 * DAY_MS),
+      endsAt: new Date(now - 10 * DAY_MS),
+    },
+    {
+      name: '2026 Semester A',
+      startsAt: new Date(now - 5 * DAY_MS),
+      endsAt: new Date(now + 40 * DAY_MS),
+    },
+  ];
+}
+
+async function seedExamPeriods(): Promise<Record<string, string>> {
+  const seeds = buildExamPeriodSeeds(Date.now());
+  const idsByName: Record<string, string> = {};
+
+  for (const seed of seeds) {
+    const existing = await prisma.examPeriod.findFirst({ where: { name: seed.name } });
+    if (existing) {
+      console.log(`[seed] Exam period "${seed.name}" already exists — skipping.`);
+      idsByName[seed.name] = existing.id;
+      continue;
+    }
+
+    const period = await prisma.examPeriod.create({
+      data: { name: seed.name, startsAt: seed.startsAt, endsAt: seed.endsAt },
+    });
+    idsByName[seed.name] = period.id;
+    console.log(`[seed] Created exam period "${seed.name}".`);
+  }
+
+  return idsByName;
+}
+
 interface ExamSeedInput {
   code: string;
   name: string;
@@ -361,8 +412,12 @@ interface ExamSeedInput {
   passMark: number;
   withQuestions: boolean;
   assignedCentreCodes: string[];
-  centreSelectionEnabled?: boolean;
-  centreSelectionClosesAt?: Date;
+  /// Which demo ExamPeriod (by name, see buildExamPeriodSeeds) this exam
+  /// belongs to — sets Exam.periodId, which is what opts an exam into
+  /// period-based centre selection (spec section 96). Omitted entirely for
+  /// exams that don't need to exercise that flow in the demo (e.g. the
+  /// bypass-clearance LIVE exam below).
+  periodName?: string;
   bypassCentreClearance?: boolean;
 }
 
@@ -381,6 +436,9 @@ function buildExamSeeds(now: number): ExamSeedInput[] {
       passMark: 25,
       withQuestions: false,
       assignedCentreCodes: [],
+      // Upcoming, same cycle as MTH102 — attaches to the current period so
+      // it's covered by the same period-wide centre selection.
+      periodName: '2026 Semester A',
     },
     {
       code: 'MTH102-2026A',
@@ -395,10 +453,9 @@ function buildExamSeeds(now: number): ExamSeedInput[] {
       passMark: 25,
       withQuestions: true,
       assignedCentreCodes: ['CBT-LAG-00001', 'CBT-ABJ-00001'],
-      // Phase 5: per-exam centre-selection window, open until ~2 days out
-      // so the student portal's selection step has something live to exercise.
-      centreSelectionEnabled: true,
-      centreSelectionClosesAt: new Date(now + 2 * DAY_MS),
+      // Current period — so the student portal's period-wide centre-selection
+      // step (spec section 96) has something live to exercise.
+      periodName: '2026 Semester A',
     },
     {
       code: 'CSC201-2026A',
@@ -431,6 +488,7 @@ function buildExamSeeds(now: number): ExamSeedInput[] {
       passMark: 30,
       withQuestions: true,
       assignedCentreCodes: ['CBT-LAG-00001', 'CBT-OYO-00001', 'CBT-ABJ-00001'],
+      periodName: '2026 Semester A',
     },
     {
       code: 'ECO101-2025B',
@@ -445,6 +503,7 @@ function buildExamSeeds(now: number): ExamSeedInput[] {
       passMark: 25,
       withQuestions: true,
       assignedCentreCodes: ['CBT-LAG-00001'],
+      periodName: '2025 Semester B',
     },
     {
       code: 'GST102-2025A',
@@ -459,11 +518,12 @@ function buildExamSeeds(now: number): ExamSeedInput[] {
       passMark: 25,
       withQuestions: true,
       assignedCentreCodes: ['CBT-ABJ-00001', 'CBT-RIV-00001'],
+      periodName: '2025 Semester B',
     },
   ];
 }
 
-async function seedExams(centreIdsByCode: Record<string, string>) {
+async function seedExams(centreIdsByCode: Record<string, string>, periodIdsByName: Record<string, string>) {
   const seeds = buildExamSeeds(Date.now());
 
   for (const seed of seeds) {
@@ -486,8 +546,7 @@ async function seedExams(centreIdsByCode: Record<string, string>) {
         passMark: seed.passMark,
         availabilityMode: seed.availabilityMode,
         status: seed.status,
-        centreSelectionEnabled: seed.centreSelectionEnabled ?? false,
-        centreSelectionClosesAt: seed.centreSelectionClosesAt ?? null,
+        periodId: seed.periodName ? periodIdsByName[seed.periodName] : undefined,
         bypassCentreClearance: seed.bypassCentreClearance ?? false,
       },
     });
@@ -550,30 +609,35 @@ async function seedStudents(): Promise<Record<string, string>> {
   return idsByIdentifier;
 }
 
-/** Per-exam centre selections (spec section 96) for the demo students. */
+/**
+ * Per-period centre selections (spec section 96) for the demo students. A
+ * student picks ONE centre per exam period — that choice applies to every
+ * exam within it (StudentCentreSelection is keyed by (studentId, periodId),
+ * not by exam) — so these all attach to the current '2026 Semester A' period.
+ */
 async function seedStudentSelections(
   studentIdsByIdentifier: Record<string, string>,
   centreIdsByCode: Record<string, string>,
-  examIdsByCode: Record<string, string>,
+  periodIdsByName: Record<string, string>,
 ) {
   const selections = [
-    { student: 'MIV/2023/001', exam: 'MTH102-2026A', centre: 'CBT-LAG-00001', source: StudentCentreSelectionSource.SELF_SELECTED },
-    { student: 'MIV/2023/002', exam: 'MTH102-2026A', centre: 'CBT-ABJ-00001', source: StudentCentreSelectionSource.SELF_SELECTED },
-    { student: 'MIV/2023/003', exam: 'MTH102-2026A', centre: 'CBT-LAG-00001', source: StudentCentreSelectionSource.ADMIN_REASSIGNED, reason: 'Lives near Lagos hub; overrides prior Oyo choice.' },
+    { student: 'MIV/2023/001', period: '2026 Semester A', centre: 'CBT-LAG-00001', source: StudentCentreSelectionSource.SELF_SELECTED },
+    { student: 'MIV/2023/002', period: '2026 Semester A', centre: 'CBT-ABJ-00001', source: StudentCentreSelectionSource.SELF_SELECTED },
+    { student: 'MIV/2023/003', period: '2026 Semester A', centre: 'CBT-LAG-00001', source: StudentCentreSelectionSource.ADMIN_REASSIGNED, reason: 'Lives near Lagos hub; overrides prior Oyo choice.' },
   ];
 
   for (const s of selections) {
     const studentId = studentIdsByIdentifier[s.student];
-    const examId = examIdsByCode[s.exam];
+    const periodId = periodIdsByName[s.period];
     const centreId = centreIdsByCode[s.centre];
-    if (!studentId || !examId || !centreId) continue;
+    if (!studentId || !periodId || !centreId) continue;
 
-    await prisma.studentExamCentre.upsert({
-      where: { studentId_examId: { studentId, examId } },
+    await prisma.studentCentreSelection.upsert({
+      where: { studentId_periodId: { studentId, periodId } },
       update: {},
       create: {
         studentId,
-        examId,
+        periodId,
         centreId,
         source: s.source,
         ...(s.reason ? { reassignedReason: s.reason, reassignedAt: new Date() } : {}),
@@ -638,16 +702,17 @@ async function main() {
   }
 
   await seedPlatformAdmin();
+  const periodIdsByName = await seedExamPeriods();
   const centreIdsByCode = await seedCentres();
   await seedCentreAdmin(centreIdsByCode);
   await seedDevices(centreIdsByCode);
-  await seedExams(centreIdsByCode);
+  await seedExams(centreIdsByCode, periodIdsByName);
 
   const studentIdsByIdentifier = await seedStudents();
   const examIdsByCode = await prisma.exam.findMany({ select: { code: true, id: true } }).then((rows) =>
     Object.fromEntries(rows.map((row) => [row.code, row.id])),
   );
-  await seedStudentSelections(studentIdsByIdentifier, centreIdsByCode, examIdsByCode);
+  await seedStudentSelections(studentIdsByIdentifier, centreIdsByCode, periodIdsByName);
   await seedStudentSessions(studentIdsByIdentifier, centreIdsByCode, examIdsByCode);
 
   console.log('[seed] Done. Sign-in reference (all seeded demo accounts share one password unless noted):');
