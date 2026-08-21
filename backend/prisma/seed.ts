@@ -422,6 +422,11 @@ interface ExamSeedInput {
 }
 
 function buildExamSeeds(now: number): ExamSeedInput[] {
+  // Testing convenience: every exam's window closes at the end of Dec 31
+  // (current year) so nothing expires mid-demo.
+  const year = new Date(now).getFullYear();
+  const examEnd = new Date(year, 11, 31, 23, 59, 59);
+
   return [
     {
       code: 'GST101-2026A',
@@ -430,7 +435,7 @@ function buildExamSeeds(now: number): ExamSeedInput[] {
       status: ExamStatus.DRAFT,
       availabilityMode: ExamAvailabilityMode.SELECTED_CENTRES,
       scheduledStartAt: new Date(now + 21 * DAY_MS),
-      scheduledEndAt: new Date(now + 21 * DAY_MS + 2 * HOUR_MS),
+      scheduledEndAt: examEnd,
       durationSeconds: 5400,
       maxScore: 50,
       passMark: 25,
@@ -447,7 +452,7 @@ function buildExamSeeds(now: number): ExamSeedInput[] {
       status: ExamStatus.SCHEDULED,
       availabilityMode: ExamAvailabilityMode.SELECTED_CENTRES,
       scheduledStartAt: new Date(now + 3 * DAY_MS),
-      scheduledEndAt: new Date(now + 3 * DAY_MS + 2 * HOUR_MS),
+      scheduledEndAt: examEnd,
       durationSeconds: 5400,
       maxScore: 50,
       passMark: 25,
@@ -464,7 +469,7 @@ function buildExamSeeds(now: number): ExamSeedInput[] {
       status: ExamStatus.LIVE,
       availabilityMode: ExamAvailabilityMode.ALL_ACTIVE_CENTRES,
       scheduledStartAt: new Date(now - 1 * HOUR_MS),
-      scheduledEndAt: new Date(now + 2 * HOUR_MS),
+      scheduledEndAt: examEnd,
       durationSeconds: 7200,
       maxScore: 100,
       passMark: 50,
@@ -482,7 +487,7 @@ function buildExamSeeds(now: number): ExamSeedInput[] {
       status: ExamStatus.PAUSED,
       availabilityMode: ExamAvailabilityMode.SELECTED_CENTRES,
       scheduledStartAt: new Date(now - 30 * 60 * 1000),
-      scheduledEndAt: new Date(now + 90 * 60 * 1000),
+      scheduledEndAt: examEnd,
       durationSeconds: 5400,
       maxScore: 60,
       passMark: 30,
@@ -497,7 +502,7 @@ function buildExamSeeds(now: number): ExamSeedInput[] {
       status: ExamStatus.CLOSED,
       availabilityMode: ExamAvailabilityMode.SELECTED_CENTRES,
       scheduledStartAt: new Date(now - 4 * DAY_MS),
-      scheduledEndAt: new Date(now - 4 * DAY_MS + 2 * HOUR_MS),
+      scheduledEndAt: examEnd,
       durationSeconds: 5400,
       maxScore: 50,
       passMark: 25,
@@ -512,7 +517,7 @@ function buildExamSeeds(now: number): ExamSeedInput[] {
       status: ExamStatus.ARCHIVED,
       availabilityMode: ExamAvailabilityMode.SELECTED_CENTRES,
       scheduledStartAt: new Date(now - 30 * DAY_MS),
-      scheduledEndAt: new Date(now - 30 * DAY_MS + 2 * HOUR_MS),
+      scheduledEndAt: examEnd,
       durationSeconds: 5400,
       maxScore: 50,
       passMark: 25,
@@ -529,7 +534,17 @@ async function seedExams(centreIdsByCode: Record<string, string>, periodIdsByNam
   for (const seed of seeds) {
     const existing = await prisma.exam.findUnique({ where: { code: seed.code } });
     if (existing) {
-      console.log(`[seed] Exam ${seed.code} already exists — skipping.`);
+      // Keep existing rows but re-apply the Dec 31 testing end date so a
+      // plain re-seed fixes stale windows without wiping anything.
+      if (existing.scheduledEndAt.getTime() !== seed.scheduledEndAt.getTime()) {
+        await prisma.exam.update({
+          where: { id: existing.id },
+          data: { scheduledEndAt: seed.scheduledEndAt },
+        });
+        console.log(`[seed] Exam ${seed.code} exists — updated scheduledEndAt to Dec 31.`);
+      } else {
+        console.log(`[seed] Exam ${seed.code} already exists — skipping.`);
+      }
       continue;
     }
 
@@ -584,6 +599,15 @@ async function seedStudents(): Promise<Record<string, string>> {
     { studentIdentifier: 'MIV/2023/001', name: 'Chinedu Eze', email: 'chinedu.eze@miva.edu.ng' },
     { studentIdentifier: 'MIV/2023/002', name: 'Amina Yusuf', email: 'amina.yusuf@miva.edu.ng' },
     { studentIdentifier: 'MIV/2023/003', name: 'Oluwaseun Adeyemi', email: 'oluwaseun.adeyemi@miva.edu.ng' },
+    { studentIdentifier: 'MIV/2023/004', name: 'Fatima Bello', email: 'fatima.bello@miva.edu.ng' },
+    { studentIdentifier: 'MIV/2023/005', name: 'Emeka Obi', email: 'emeka.obi@miva.edu.ng' },
+    { studentIdentifier: 'MIV/2023/006', name: 'Blessing Okonkwo', email: 'blessing.okonkwo@miva.edu.ng' },
+    { studentIdentifier: 'MIV/2023/007', name: 'Ibrahim Musa', email: 'ibrahim.musa@miva.edu.ng' },
+    { studentIdentifier: 'MIV/2023/008', name: 'Ngozi Okafor', email: 'ngozi.okafor@miva.edu.ng' },
+    { studentIdentifier: 'MIV/2023/009', name: 'Tunde Bakare', email: 'tunde.bakare@miva.edu.ng' },
+    { studentIdentifier: 'MIV/2023/010', name: 'Halima Sani', email: 'halima.sani@miva.edu.ng' },
+    { studentIdentifier: 'MIV/2024/001', name: 'Chiamaka Nwosu', email: 'chiamaka.nwosu@miva.edu.ng' },
+    { studentIdentifier: 'MIV/2024/002', name: 'Yusuf Danjuma', email: 'yusuf.danjuma@miva.edu.ng' },
   ];
 
   const idsByIdentifier: Record<string, string> = {};
@@ -624,6 +648,15 @@ async function seedStudentSelections(
     { student: 'MIV/2023/001', period: '2026 Semester A', centre: 'CBT-LAG-00001', source: StudentCentreSelectionSource.SELF_SELECTED },
     { student: 'MIV/2023/002', period: '2026 Semester A', centre: 'CBT-ABJ-00001', source: StudentCentreSelectionSource.SELF_SELECTED },
     { student: 'MIV/2023/003', period: '2026 Semester A', centre: 'CBT-LAG-00001', source: StudentCentreSelectionSource.ADMIN_REASSIGNED, reason: 'Lives near Lagos hub; overrides prior Oyo choice.' },
+    { student: 'MIV/2023/004', period: '2026 Semester A', centre: 'CBT-KAN-00001', source: StudentCentreSelectionSource.SELF_SELECTED },
+    { student: 'MIV/2023/005', period: '2026 Semester A', centre: 'CBT-OYO-00001', source: StudentCentreSelectionSource.SELF_SELECTED },
+    { student: 'MIV/2023/006', period: '2026 Semester A', centre: 'CBT-RIV-00001', source: StudentCentreSelectionSource.SELF_SELECTED },
+    { student: 'MIV/2023/007', period: '2026 Semester A', centre: 'CBT-ABJ-00001', source: StudentCentreSelectionSource.SELF_SELECTED },
+    { student: 'MIV/2023/008', period: '2026 Semester A', centre: 'CBT-RIV-00001', source: StudentCentreSelectionSource.ADMIN_REASSIGNED, reason: 'Rivers centre at capacity; moved to nearest available seat.' },
+    { student: 'MIV/2023/009', period: '2026 Semester A', centre: 'CBT-LAG-00001', source: StudentCentreSelectionSource.SELF_SELECTED },
+    { student: 'MIV/2023/010', period: '2026 Semester A', centre: 'CBT-KAN-00001', source: StudentCentreSelectionSource.SELF_SELECTED },
+    { student: 'MIV/2024/001', period: '2026 Semester A', centre: 'CBT-OYO-00001', source: StudentCentreSelectionSource.SELF_SELECTED },
+    { student: 'MIV/2024/002', period: '2026 Semester A', centre: 'CBT-ABJ-00001', source: StudentCentreSelectionSource.ADMIN_REASSIGNED, reason: 'Kaduna centre decommissioned; reassigned to Abuja.' },
   ];
 
   for (const s of selections) {
