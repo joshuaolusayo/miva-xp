@@ -174,6 +174,10 @@ export class ExamSessionsService {
       await this.expireSession(session.id);
       session.status = ExamSessionStatus.TIME_EXPIRED;
       session.endedAt = new Date();
+    } else if (session.status === ExamSessionStatus.IN_PROGRESS) {
+      // Resume path (spec section 71 "reload mid-exam resumes"): re-assert
+      // the device binding every time a live session's paper is fetched.
+      await this.reassertDeviceInExamination(session);
     }
 
     const questions = session.exam.examQuestions.map((q) => ({
@@ -366,5 +370,47 @@ export class ExamSessionsService {
     }
     const link = await tx.examCentre.findUnique({ where: { examId_centreId: { examId: exam.id, centreId } } });
     return Boolean(link?.enabled);
+  }
+
+  /**
+   * Resume-path presence repair (spec section 71): the seat was flipped out
+   * of IN_EXAMINATION while nobody was connected — kiosk crash, backend
+   * restart losing the socket registry, a stale sweep — so re-assert the
+   * binding every time a live session's paper is fetched. Without this the
+   * laptop sits in monitoring as merely ONLINE ("In Exam" = 0) for the rest
+   * of an exam its candidate is demonstrably writing. Unbound sessions
+   * (remote writes, or rows created before device binding existed) have no
+   * seat to restore and are skipped.
+   */
+  private async reassertDeviceInExamination(session: {
+    deviceSessionId: string | null;
+    examId: string;
+    centreId: string | null;
+  }): Promise<void> {
+    if (!session.deviceSessionId) return;
+
+    const deviceSession = await this.prisma.deviceSession.findUnique({
+      where: { id: session.deviceSessionId },
+      select: { deviceId: true, centreId: true },
+    });
+    if (!deviceSession) return;
+
+    const [deviceResult, sessionResult] = await this.prisma.$transaction([
+      this.prisma.device.updateMany({
+        where: { id: deviceSession.deviceId, status: { not: DeviceStatus.BLOCKED } },
+        data: { status: DeviceStatus.IN_EXAMINATION },
+      }),
+      this.prisma.deviceSession.updateMany({
+        where: { id: session.deviceSessionId, status: { not: DeviceSessionStatus.BLOCKED } },
+        data: { status: DeviceSessionStatus.IN_EXAMINATION },
+      }),
+    ]);
+
+    if ((deviceResult.count ?? 0) + (sessionResult.count ?? 0) > 0) {
+      this.events.emit('monitoring.state-changed', {
+        examId: session.examId,
+        centreId: session.centreId ?? undefined,
+      });
+    }
   }
 }

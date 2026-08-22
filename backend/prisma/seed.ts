@@ -723,6 +723,18 @@ async function seedStudentSessions(
 const SHOULD_SEED_DEMO_DATA = process.env.NODE_ENV !== 'production' || process.env.SEED_DEMO_DATA === 'true';
 
 async function main() {
+  // Make it impossible to mistake which database this run is pointed at —
+  // an inline DATABASE_URL override that loses to .env has bitten us before.
+  const dbUrl = process.env.DATABASE_URL ?? '';
+  let dbTarget = 'unknown (DATABASE_URL not set)';
+  try {
+    const parsed = new URL(dbUrl);
+    dbTarget = `${parsed.hostname}${parsed.pathname}`;
+  } catch {
+    /* non-URL connection string — show nothing sensitive */
+  }
+  console.log(`[seed] Target database: ${dbTarget}`);
+
   await seedSuperAdmin();
 
   if (!SHOULD_SEED_DEMO_DATA) {

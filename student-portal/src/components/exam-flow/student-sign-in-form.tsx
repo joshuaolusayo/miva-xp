@@ -5,16 +5,10 @@ import { useRouter } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { api, ApiError } from '@/lib/api-client';
+import { getDeviceIdentifier } from '@/lib/device-identifier';
 import { useStudentSessionStore, type StudentSession } from '@/store/student-session-store';
 import { PasswordInput } from '@/components/ui/password-input';
 import type { ValidateCentreAccessResult } from '@/lib/exam-types';
-
-const DEVICE_ID_STORAGE_KEY = 'miva-cbt-device-identifier';
-
-function getDeviceIdentifier(): string | null {
-  if (typeof window === 'undefined') return null;
-  return window.localStorage.getItem(DEVICE_ID_STORAGE_KEY);
-}
 
 /**
  * The at-the-centre sign-in panel (spec section 96.2): the centre proves

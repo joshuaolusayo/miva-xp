@@ -7,10 +7,12 @@ import {
   CentreAttendance,
   ExamAttendance,
   ExamMonitoring,
+  ExamStudentRoster,
   LiveExamRow,
   LiveSession,
   OperationalAlertRecord,
   Paginated,
+  StudentRosterStatus,
 } from '@/types/api';
 
 /**
@@ -41,6 +43,18 @@ export function useExamAttendance(examId: string | undefined) {
   return useQuery({
     queryKey: ['monitoring', 'attendance', 'exam', examId],
     queryFn: () => api.get<ExamAttendance>(`/monitoring/exams/${examId}/attendance`),
+    enabled: Boolean(examId),
+    refetchInterval: LIVE_INTERVAL,
+  });
+}
+
+export function useExamStudentRoster(
+  examId: string | undefined,
+  params: { centreId?: string; status?: StudentRosterStatus } = {},
+) {
+  return useQuery({
+    queryKey: ['monitoring', 'attendance', 'exam-students', examId, params],
+    queryFn: () => api.get<ExamStudentRoster>(`/monitoring/exams/${examId}/students`, params),
     enabled: Boolean(examId),
     refetchInterval: LIVE_INTERVAL,
   });

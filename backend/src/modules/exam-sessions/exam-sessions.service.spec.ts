@@ -21,8 +21,8 @@ describe('ExamSessionsService', () => {
     studentCentreSelection: { findUnique: jest.Mock; upsert: jest.Mock };
     studentHomePreference: { findUnique: jest.Mock };
     examSession: { findUnique: jest.Mock; create: jest.Mock; update: jest.Mock; findMany: jest.Mock; count: jest.Mock };
-    device: { findUnique: jest.Mock; update: jest.Mock };
-    deviceSession: { findFirst: jest.Mock; update: jest.Mock };
+    device: { findUnique: jest.Mock; update: jest.Mock; updateMany: jest.Mock };
+    deviceSession: { findFirst: jest.Mock; findUnique: jest.Mock; update: jest.Mock; updateMany: jest.Mock };
     examQuestion: { findMany: jest.Mock };
     examAnswer: { findMany: jest.Mock };
   };
@@ -60,8 +60,8 @@ describe('ExamSessionsService', () => {
       studentCentreSelection: { findUnique: jest.fn(), upsert: jest.fn() },
       studentHomePreference: { findUnique: jest.fn() },
       examSession: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn(), findMany: jest.fn(), count: jest.fn() },
-      device: { findUnique: jest.fn(), update: jest.fn() },
-      deviceSession: { findFirst: jest.fn(), update: jest.fn() },
+      device: { findUnique: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
+      deviceSession: { findFirst: jest.fn(), findUnique: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
       examQuestion: { findMany: jest.fn() },
       examAnswer: { findMany: jest.fn() },
     };
@@ -422,6 +422,66 @@ describe('ExamSessionsService', () => {
         examId: 'exam-1',
         centreId: 'centre-1',
       });
+    });
+
+    it('re-asserts the seat IN_EXAMINATION when a bound live session is resumed (spec 71 resume path)', async () => {
+      const liveSession = {
+        id: 'session-1',
+        studentId: 'student-1',
+        examId: 'exam-1',
+        centreId: 'centre-1',
+        status: ExamSessionStatus.IN_PROGRESS,
+        expectedEndAt: new Date(Date.now() + 3_600_000),
+        startedAt: new Date(),
+        endedAt: null,
+        score: null,
+        deviceSessionId: 'device-session-1',
+        exam: { id: 'exam-1', code: 'JAMB-2026', name: 'JAMB 2026', instructions: null, examQuestions: [] },
+        answers: [],
+      };
+      prisma.examSession.findUnique.mockResolvedValue(liveSession);
+      prisma.deviceSession.findUnique.mockResolvedValue({ deviceId: 'device-1', centreId: 'centre-1' });
+      prisma.device.updateMany.mockResolvedValue({ count: 1 });
+      prisma.deviceSession.updateMany.mockResolvedValue({ count: 1 });
+
+      await service.findById('student-1', 'session-1');
+
+      expect(prisma.device.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'device-1', status: { not: 'BLOCKED' } },
+          data: { status: 'IN_EXAMINATION' },
+        }),
+      );
+      expect(prisma.deviceSession.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'device-session-1', status: { not: 'BLOCKED' } },
+          data: { status: 'IN_EXAMINATION' },
+        }),
+      );
+      expect(events.emit).toHaveBeenCalledWith('monitoring.state-changed', { examId: 'exam-1', centreId: 'centre-1' });
+    });
+
+    it('skips device re-assertion for an unbound session without touching the devices tables', async () => {
+      const unbound = {
+        id: 'session-1',
+        studentId: 'student-1',
+        examId: 'exam-1',
+        centreId: null,
+        status: ExamSessionStatus.IN_PROGRESS,
+        expectedEndAt: new Date(Date.now() + 3_600_000),
+        startedAt: new Date(),
+        endedAt: null,
+        score: null,
+        deviceSessionId: null,
+        exam: { id: 'exam-1', code: 'JAMB-2026', name: 'JAMB 2026', instructions: null, examQuestions: [] },
+        answers: [],
+      };
+      prisma.examSession.findUnique.mockResolvedValue(unbound);
+
+      await service.findById('student-1', 'session-1');
+
+      expect(prisma.deviceSession.findUnique).not.toHaveBeenCalled();
+      expect(prisma.device.updateMany).not.toHaveBeenCalled();
     });
   });
 });

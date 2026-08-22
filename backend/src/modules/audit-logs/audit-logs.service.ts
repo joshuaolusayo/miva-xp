@@ -57,17 +57,56 @@ export class AuditLogsService {
       ...(actorId ? { actorId } : {}),
     };
 
-    const [total, items] = await this.prisma.$transaction([
+    const [total, rows] = await this.prisma.$transaction([
       this.prisma.auditLog.count({ where }),
       this.prisma.auditLog.findMany({
         where,
         orderBy: { createdAt: 'desc' },
         skip: (page - 1) * pageSize,
         take: pageSize,
-        include: { actor: { select: { id: true, name: true, email: true } } },
       }),
     ]);
 
+    // actorId is polymorphic (user | centre | student | system — see the
+    // AuditLog model comment), so there is no FK to join through. Resolve
+    // display labels per actorType in bulk and keep the historical
+    // `actor` response shape the portal already renders.
+    const items = await Promise.all(
+      rows.map(async (row) => ({ ...row, actor: await this.resolveActor(row.actorId, row.actorType) })),
+    );
+
     return { items, total, page, pageSize, totalPages: Math.max(1, Math.ceil(total / pageSize)) };
+  }
+
+  private async resolveActor(
+    actorId: string | null,
+    actorType: string | null,
+  ): Promise<{ id: string; name: string; email: string } | null> {
+    if (!actorId || !actorType) return null;
+    switch (actorType) {
+      case 'student': {
+        const student = await this.prisma.student.findUnique({
+          where: { id: actorId },
+          select: { id: true, name: true, email: true },
+        });
+        return student ? { id: student.id, name: student.name, email: student.email ?? '' } : null;
+      }
+      case 'centre': {
+        const centre = await this.prisma.centre.findUnique({
+          where: { id: actorId },
+          select: { id: true, name: true },
+        });
+        return centre ? { id: centre.id, name: centre.name, email: '' } : null;
+      }
+      case 'user': {
+        const user = await this.prisma.user.findUnique({
+          where: { id: actorId },
+          select: { id: true, name: true, email: true },
+        });
+        return user ?? null;
+      }
+      default:
+        return null;
+    }
   }
 }

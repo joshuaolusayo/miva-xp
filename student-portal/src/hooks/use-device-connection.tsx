@@ -1,39 +1,38 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { useCentreSessionStore } from '@/store/centre-session-store';
 import { api } from '@/lib/api-client';
+import { getOrCreateDeviceIdentifier } from '@/lib/device-identifier';
 
 const WS_URL = process.env.NEXT_PUBLIC_BACKEND_URL ?? 'http://localhost:4001';
-const DEVICE_ID_STORAGE_KEY = 'miva-cbt-device-identifier';
 const HEARTBEAT_INTERVAL_MS = 20_000;
 
 export type DeviceConnectionStatus = 'idle' | 'connecting' | 'connected' | 'blocked' | 'error';
 
-/**
- * A client-generated, persistent identifier — never derived from IP or
- * hardware fingerprint (spec's "privacy-conscious device identity"
- * requirement). Stored in localStorage so the same browser/kiosk reconnects
- * as the same logical device across reloads.
- */
-function getOrCreateDeviceIdentifier(): string {
-  if (typeof window === 'undefined') return '';
-  const existing = localStorage.getItem(DEVICE_ID_STORAGE_KEY);
-  if (existing) return existing;
-  const generated = crypto.randomUUID();
-  localStorage.setItem(DEVICE_ID_STORAGE_KEY, generated);
-  return generated;
+interface DeviceConnectionValue {
+  status: DeviceConnectionStatus;
+  error: string | null;
 }
+
+const DeviceConnectionContext = createContext<DeviceConnectionValue>({ status: 'idle', error: null });
 
 /**
  * Establishes this browser's live device presence with the platform once a
- * centre session exists (spec sections 8/71, Phase 3). The socket
- * connection itself IS the "this device is online" signal server-side —
- * see backend RealtimeGateway. Kept intentionally minimal: no exam-specific
- * behaviour here, that lands with the Phase 5 exam-taking flow.
+ * centre session exists (spec sections 8/71, Phase 3). The socket connection
+ * itself IS the "this device is online" signal server-side — see backend
+ * RealtimeGateway. Kept intentionally minimal: no exam-specific behaviour.
+ *
+ * This provider lives at the ROOT LAYOUT level, not inside the exam-portal
+ * page: navigating from the centre exam list into /exams/[examId] unmounts
+ * page components, and an unmount here would run socket.disconnect() — the
+ * backend then flips the laptop OFFLINE for the entire exam even though the
+ * candidate is mid-paper. Mounted once per app, the connection instead
+ * persists across every route of the exam flow (list → runner → result →
+ * next candidate) and only drops when the centre actually signs out.
  */
-export function useDeviceConnection(): { status: DeviceConnectionStatus; error: string | null } {
+export function DeviceConnectionProvider({ children }: { children: React.ReactNode }) {
   const centre = useCentreSessionStore((s) => s.centre);
   const [status, setStatus] = useState<DeviceConnectionStatus>('idle');
   const [error, setError] = useState<string | null>(null);
@@ -42,6 +41,7 @@ export function useDeviceConnection(): { status: DeviceConnectionStatus; error: 
   useEffect(() => {
     if (!centre) {
       setStatus('idle');
+      setError(null);
       return;
     }
     const token = api.getToken();
@@ -63,15 +63,26 @@ export function useDeviceConnection(): { status: DeviceConnectionStatus; error: 
     // in the admin dashboard no matter how many times the network comes
     // back or the admin refreshes their own page — refreshing the ADMIN's
     // page can't fix a token that's stale on the DEVICE's end.
-    // ensureFreshToken() refreshes first if needed so every attempt — the
-    // very first connection and every reconnect after it — hands the server
-    // a token that's actually still valid.
+    // ensureFreshCentreToken() refreshes first if needed so every attempt —
+    // the very first connection and every reconnect after it — hands the
+    // server a centre token that's actually still valid. It is CENTRE-
+    // pinned deliberately: a kiosk mid-exam holds two sessions (centre +
+    // current candidate), and the generic token path would return the
+    // CANDIDATE's JWT, which the backend accepts as an anonymous observer
+    // socket — no Device row, no error — silently dropping this laptop
+    // from live monitoring (Online / In Exam = 0) while its candidate
+    // keeps writing.
     const socket = io(WS_URL, {
       auth: (cb) => {
+        // ensureFreshCentreToken() never rejects (failures resolve to null),
+        // so the catch is purely defensive — and it deliberately hands over
+        // null rather than api.getToken(): falling back to whatever token is
+        // "active" would send the CANDIDATE's JWT mid-exam, which the backend
+        // rejects outright instead of silently treating as an observer.
         api
-          .ensureFreshToken()
+          .ensureFreshCentreToken()
           .then((freshToken) => cb({ token: freshToken, deviceIdentifier: getOrCreateDeviceIdentifier() }))
-          .catch(() => cb({ token: api.getToken(), deviceIdentifier: getOrCreateDeviceIdentifier() }));
+          .catch(() => cb({ token: null, deviceIdentifier: getOrCreateDeviceIdentifier() }));
       },
       transports: ['websocket'],
     });
@@ -139,5 +150,10 @@ export function useDeviceConnection(): { status: DeviceConnectionStatus; error: 
     };
   }, [centre]);
 
-  return { status, error };
+  return <DeviceConnectionContext.Provider value={{ status, error }}>{children}</DeviceConnectionContext.Provider>;
+}
+
+/** Reads the device presence state established once by the root-level provider. */
+export function useDeviceConnection(): DeviceConnectionValue {
+  return useContext(DeviceConnectionContext);
 }

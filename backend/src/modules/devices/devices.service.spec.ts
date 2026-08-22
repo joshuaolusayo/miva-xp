@@ -11,6 +11,7 @@ describe('DevicesService', () => {
     centre: { findUnique: jest.Mock };
     device: { count: jest.Mock; upsert: jest.Mock; update: jest.Mock; updateMany: jest.Mock; findUnique: jest.Mock };
     deviceSession: { create: jest.Mock; update: jest.Mock; updateMany: jest.Mock; findMany: jest.Mock; findUnique: jest.Mock };
+    examSession: { findFirst: jest.Mock };
     $queryRaw: jest.Mock;
     $transaction: jest.Mock;
   };
@@ -21,6 +22,7 @@ describe('DevicesService', () => {
       centre: { findUnique: jest.fn() },
     device: { count: jest.fn(), upsert: jest.fn(), update: jest.fn(), updateMany: jest.fn(), findUnique: jest.fn() },
     deviceSession: { create: jest.fn(), update: jest.fn(), updateMany: jest.fn(), findMany: jest.fn(), findUnique: jest.fn() },
+    examSession: { findFirst: jest.fn().mockResolvedValue(null) },
       $queryRaw: jest.fn(),
       $transaction: jest.fn((arg: unknown) => {
         // DevicesService uses both the callback form (connect) and the
@@ -105,6 +107,8 @@ describe('DevicesService', () => {
       prisma.centre.findUnique.mockResolvedValue({ id: 'centre-1', status: CentreStatus.ACTIVE, maxConcurrentDevices: 5 });
       prisma.device.findUnique.mockResolvedValue({ id: 'device-1', deviceIdentifier: 'dev-1', centreId: 'centre-1', status: DeviceStatus.ONLINE });
       prisma.device.count.mockResolvedValue(0);
+      prisma.deviceSession.findMany.mockResolvedValue([{ id: 'session-old' }]);
+      prisma.examSession.findFirst.mockResolvedValue(null);
       prisma.device.upsert.mockResolvedValue({ id: 'device-1', deviceIdentifier: 'dev-1', centreId: 'centre-1' });
       prisma.deviceSession.updateMany.mockResolvedValue({ count: 1 });
       prisma.deviceSession.create.mockResolvedValue({ id: 'session-2', deviceId: 'device-1' });
@@ -117,6 +121,88 @@ describe('DevicesService', () => {
           data: expect.objectContaining({ status: DeviceSessionStatus.OFFLINE }),
         }),
       );
+    });
+
+    it('preserves the bound session and keeps the seat IN_EXAMINATION when reconnecting mid-exam', async () => {
+      prisma.centre.findUnique.mockResolvedValue({ id: 'centre-1', status: CentreStatus.ACTIVE, maxConcurrentDevices: 5 });
+      prisma.device.findUnique.mockResolvedValue({ id: 'device-1', deviceIdentifier: 'dev-1', centreId: 'centre-1', status: DeviceStatus.IN_EXAMINATION });
+      prisma.device.count.mockResolvedValue(0);
+      prisma.deviceSession.findMany.mockResolvedValue([{ id: 'session-live' }, { id: 'session-stray' }]);
+      prisma.examSession.findFirst.mockResolvedValue({ deviceSessionId: 'session-live' });
+      prisma.device.upsert.mockResolvedValue({ id: 'device-1', deviceIdentifier: 'dev-1', centreId: 'centre-1' });
+      prisma.deviceSession.updateMany.mockResolvedValue({ count: 1 });
+      prisma.deviceSession.update.mockResolvedValue({ id: 'session-live', deviceId: 'device-1' });
+
+      const { device, deviceSession } = await service.connect({ centreId: 'centre-1', deviceIdentifier: 'dev-1' });
+
+      expect(deviceSession.id).toBe('session-live');
+      expect(prisma.deviceSession.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'session-live' },
+          data: expect.objectContaining({ status: DeviceSessionStatus.IN_EXAMINATION, disconnectedAt: null }),
+        }),
+      );
+      expect(prisma.deviceSession.create).not.toHaveBeenCalled();
+      // The device row must not be downgraded to ONLINE by the reconnect...
+      expect(prisma.device.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          update: expect.objectContaining({ status: DeviceStatus.IN_EXAMINATION }),
+        }),
+      );
+      // ...and only the stray sessions are closed out — never the bound one.
+      expect(prisma.deviceSession.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ deviceId: 'device-1', id: { not: 'session-live' } }),
+        }),
+      );
+      expect(device.id).toBe('device-1');
+    });
+
+    it('behaves as a plain fresh connect when no live exam session is bound to prior rows', async () => {
+      prisma.centre.findUnique.mockResolvedValue({ id: 'centre-1', status: CentreStatus.ACTIVE, maxConcurrentDevices: 5 });
+      prisma.device.findUnique.mockResolvedValue({ id: 'device-1', deviceIdentifier: 'dev-1', centreId: 'centre-1', status: DeviceStatus.OFFLINE });
+      prisma.device.count.mockResolvedValue(0);
+      prisma.deviceSession.findMany.mockResolvedValue([{ id: 'session-old' }]);
+      prisma.examSession.findFirst.mockResolvedValue(null);
+      prisma.device.upsert.mockResolvedValue({ id: 'device-1', deviceIdentifier: 'dev-1', centreId: 'centre-1' });
+      prisma.deviceSession.create.mockResolvedValue({ id: 'session-new', deviceId: 'device-1' });
+
+      const { deviceSession } = await service.connect({ centreId: 'centre-1', deviceIdentifier: 'dev-1' });
+
+      expect(deviceSession.id).toBe('session-new');
+      expect(prisma.deviceSession.create).toHaveBeenCalled();
+      expect(prisma.device.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({ update: expect.objectContaining({ status: DeviceStatus.ONLINE }) }),
+      );
+    });
+
+    it('revives a mid-exam seat even when disconnect already closed the bound row (socket blip)', async () => {
+      // Sequence: exam starts (device IN_EXAMINATION) → socket blips →
+      // disconnect() marks BOTH the device and its bound session OFFLINE →
+      // socket.io auto-reconnects. The resume evidence lives in the
+      // ExamSession row, not the session's current status, so the bound
+      // DeviceSession must still be found among recent rows of ANY status.
+      prisma.centre.findUnique.mockResolvedValue({ id: 'centre-1', status: CentreStatus.ACTIVE, maxConcurrentDevices: 5 });
+      prisma.device.findUnique.mockResolvedValue({ id: 'device-1', deviceIdentifier: 'dev-1', centreId: 'centre-1', status: DeviceStatus.OFFLINE });
+      prisma.device.count.mockResolvedValue(0);
+      prisma.deviceSession.findMany.mockResolvedValue([{ id: 'session-bound' }]);
+      prisma.examSession.findFirst.mockResolvedValue({ deviceSessionId: 'session-bound' });
+      prisma.device.upsert.mockResolvedValue({ id: 'device-1', deviceIdentifier: 'dev-1', centreId: 'centre-1' });
+      prisma.deviceSession.update.mockResolvedValue({ id: 'session-bound', deviceId: 'device-1' });
+
+      const { device } = await service.connect({ centreId: 'centre-1', deviceIdentifier: 'dev-1' });
+
+      expect(prisma.deviceSession.create).not.toHaveBeenCalled();
+      expect(prisma.deviceSession.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'session-bound' },
+          data: expect.objectContaining({ status: DeviceSessionStatus.IN_EXAMINATION, disconnectedAt: null }),
+        }),
+      );
+      expect(prisma.device.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({ update: expect.objectContaining({ status: DeviceStatus.IN_EXAMINATION }) }),
+      );
+      expect(device.id).toBe('device-1');
     });
   });
 

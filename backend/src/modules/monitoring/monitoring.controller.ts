@@ -9,6 +9,8 @@ import { AuthenticatedPrincipal } from '@/modules/auth/types/authenticated-princ
 import { AlertsQueryDto } from './dto/alerts-query.dto';
 import { CentreMonitoringListQueryDto } from './dto/centre-monitoring-list-query.dto';
 import { LiveSessionsQueryDto } from './dto/live-sessions-query.dto';
+import { StudentRosterQueryDto } from './dto/student-roster-query.dto';
+import { AttendanceRosterService } from './attendance-roster.service';
 import { AttendanceService } from './attendance.service';
 import { MonitoringAlertsService } from './monitoring-alerts.service';
 import { MonitoringService } from './monitoring.service';
@@ -30,6 +32,7 @@ export class MonitoringController {
   constructor(
     private readonly monitoringService: MonitoringService,
     private readonly attendanceService: AttendanceService,
+    private readonly rosterService: AttendanceRosterService,
     private readonly alertsService: MonitoringAlertsService,
   ) {}
 
@@ -49,6 +52,13 @@ export class MonitoringController {
   @Roles(...PLATFORM_ROLES)
   examAttendance(@Param('examId') examId: string) {
     return this.attendanceService.getExamAttendance(examId);
+  }
+
+  /** Person-level roster behind the attendance aggregates (writing / submitted / absent per student). */
+  @Get('exams/:examId/students')
+  @Roles(...PLATFORM_ROLES)
+  examStudentRoster(@Param('examId') examId: string, @Query() query: StudentRosterQueryDto) {
+    return this.rosterService.getExamStudentRoster(examId, query);
   }
 
   @Get('centres')

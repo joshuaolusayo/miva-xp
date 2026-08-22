@@ -20,12 +20,12 @@ describe('AuthController.refresh', () => {
 
   let authService: { refresh: jest.Mock };
   let controller: AuthController;
-  let res: { cookie: jest.Mock };
+  let res: { cookie: jest.Mock; clearCookie: jest.Mock };
 
   beforeEach(() => {
     authService = { refresh: jest.fn() };
     controller = new AuthController(authService as unknown as AuthService);
-    res = { cookie: jest.fn() };
+    res = { cookie: jest.fn(), clearCookie: jest.fn() };
   });
 
   function fakeRequest(cookies: Record<string, string>): Request {
@@ -105,5 +105,98 @@ describe('AuthController.refresh', () => {
     );
 
     expect(authService.refresh).toHaveBeenCalledWith('student-token', '127.0.0.1', undefined);
+  });
+
+  it('with scope=centre reads ONLY the general cookie even when a student cookie is present', async () => {
+    authService.refresh.mockResolvedValue({
+      accessToken: 'new-centre-access-token',
+      refreshToken: 'new-centre-refresh-token',
+      refreshTokenExpiresAt: new Date('2030-01-01'),
+      centre: { id: 'centre-1', centreId: 'CBT-LAG-00001' },
+    });
+
+    await controller.refresh(
+      fakeRequest({ [STUDENT_REFRESH_COOKIE_NAME]: 'student-token', [REFRESH_COOKIE_NAME]: 'centre-token' }),
+      res as unknown as Response,
+      'centre',
+    );
+
+    expect(authService.refresh).toHaveBeenCalledWith('centre-token', '127.0.0.1', undefined);
+    expect(res.cookie).toHaveBeenCalledWith(
+      REFRESH_COOKIE_NAME,
+      'new-centre-refresh-token',
+      expect.objectContaining({ path: '/api/v1/auth' }),
+    );
+    expect(res.cookie).not.toHaveBeenCalledWith(STUDENT_REFRESH_COOKIE_NAME, expect.anything(), expect.anything());
+  });
+
+  it('rotates BOTH chains when both cookies are present and returns the combined payload', async () => {
+    authService.refresh.mockImplementation((token: string) => {
+      if (token === 'student-token') {
+        return Promise.resolve({
+          accessToken: 'new-student-access-token',
+          refreshToken: 'new-student-refresh-token',
+          refreshTokenExpiresAt: new Date('2030-01-01'),
+          student: { id: 'student-1', studentIdentifier: 'MIV/2023/001' },
+        });
+      }
+      return Promise.resolve({
+        accessToken: 'new-centre-access-token',
+        refreshToken: 'new-centre-refresh-token',
+        refreshTokenExpiresAt: new Date('2030-01-01'),
+        centre: { id: 'centre-1', centreId: 'CBT-LAG-00001' },
+      });
+    });
+
+    const body = await controller.refresh(
+      fakeRequest({ [STUDENT_REFRESH_COOKIE_NAME]: 'student-token', [REFRESH_COOKIE_NAME]: 'centre-token' }),
+      res as unknown as Response,
+    );
+
+    // Both chains rotated, each against its own cookie.
+    expect(authService.refresh).toHaveBeenCalledTimes(2);
+    expect(body).toEqual({
+      studentAccessToken: 'new-student-access-token',
+      student: { id: 'student-1', studentIdentifier: 'MIV/2023/001' },
+      accessToken: 'new-centre-access-token',
+      centre: { id: 'centre-1', centreId: 'CBT-LAG-00001' },
+    });
+    expect(res.cookie).toHaveBeenCalledWith(STUDENT_REFRESH_COOKIE_NAME, 'new-student-refresh-token', expect.anything());
+    expect(res.cookie).toHaveBeenCalledWith(REFRESH_COOKIE_NAME, 'new-centre-refresh-token', expect.anything());
+  });
+
+  it('keeps the surviving principal when only one chain is dead, clearing the dead cookie', async () => {
+    authService.refresh.mockImplementation((token: string) => {
+      if (token === 'dead-student-token') return Promise.reject(new Error('revoked'));
+      return Promise.resolve({
+        accessToken: 'new-centre-access-token',
+        refreshToken: 'new-centre-refresh-token',
+        refreshTokenExpiresAt: new Date('2030-01-01'),
+        centre: { id: 'centre-1', centreId: 'CBT-LAG-00001' },
+      });
+    });
+
+    const body = await controller.refresh(
+      fakeRequest({ [STUDENT_REFRESH_COOKIE_NAME]: 'dead-student-token', [REFRESH_COOKIE_NAME]: 'centre-token' }),
+      res as unknown as Response,
+    );
+
+    expect(body).toEqual({
+      accessToken: 'new-centre-access-token',
+      centre: { id: 'centre-1', centreId: 'CBT-LAG-00001' },
+    });
+    expect(res.cookie).toHaveBeenCalledWith(REFRESH_COOKIE_NAME, 'new-centre-refresh-token', expect.anything());
+    expect(res.clearCookie).toHaveBeenCalledWith(STUDENT_REFRESH_COOKIE_NAME, { path: '/api/v1/auth' });
+  });
+
+  it('throws when every presented chain is dead', async () => {
+    authService.refresh.mockRejectedValue(new Error('revoked'));
+
+    await expect(
+      controller.refresh(
+        fakeRequest({ [STUDENT_REFRESH_COOKIE_NAME]: 'a', [REFRESH_COOKIE_NAME]: 'b' }),
+        res as unknown as Response,
+      ),
+    ).rejects.toThrow();
   });
 });

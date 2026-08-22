@@ -58,6 +58,7 @@ class ApiClient {
   private studentToken: string | null = null;
   private activeScope: AuthScope = 'centre';
   private refreshPromise: Promise<boolean> | null = null;
+  private refreshCentrePromise: Promise<boolean> | null = null;
 
   /** Sets the CBT-centre principal's access token (legacy alias: was the only token). */
   setToken(token: string | null) {
@@ -113,6 +114,51 @@ class ApiClient {
     }
     await this.tryRefresh();
     return this.getToken();
+  }
+
+  /**
+   * ensureFreshToken(), but pinned to the CENTRE principal regardless of
+   * which candidate is signed in. The device-presence WebSocket must always
+   * authenticate as the centre (that's what creates/keeps its Device row),
+   * but a kiosk browser mid-exam holds TWO sessions at once — centre plus
+   * the current candidate — and the plain getToken()/ensureFreshToken()
+   * path follows activeScope, which is 'student' for the entire exam. A
+   * socket that refreshed through THAT path came back with a student JWT,
+   * which the backend treats as an anonymous observer: no Device row, no
+   * error — the laptop silently vanished from live monitoring (Online /
+   * In Exam = 0) while its candidate kept writing.
+   *
+   * This hits /auth/refresh?scope=centre explicitly, which reads only the
+   * centre refresh cookie even while the student cookie is present, and
+   * only ever writes the centre slot here.
+   */
+  async ensureFreshCentreToken(): Promise<string | null> {
+    const current = this.centreToken;
+    const expiryMs = current ? getTokenExpiryMs(current) : null;
+    if (current && expiryMs !== null && expiryMs - Date.now() > TOKEN_EXPIRY_SKEW_MS) {
+      return current;
+    }
+    await this.tryRefreshCentre();
+    return this.centreToken;
+  }
+
+  private async tryRefreshCentre(): Promise<boolean> {
+    if (this.refreshCentrePromise) return this.refreshCentrePromise;
+    this.refreshCentrePromise = (async () => {
+      try {
+        const res = await fetch(`${API_BASE}/auth/refresh?scope=centre`, { method: 'POST', credentials: 'include' });
+        if (!res.ok) return false;
+        const body = await res.json();
+        if (!body.accessToken) return false;
+        this.centreToken = body.accessToken as string;
+        return true;
+      } catch {
+        return false;
+      } finally {
+        this.refreshCentrePromise = null;
+      }
+    })();
+    return this.refreshCentrePromise;
   }
 
   private buildUrl(path: string, params?: RequestOptions['params']): string {

@@ -43,7 +43,6 @@ model User {
 
   centreMemberships CentreUser[]
   refreshTokens     RefreshToken[]
-  auditLogs         AuditLog[]      @relation("ActorAuditLogs")
   exportJobs        ExportJob[]
   notifications     Notification[]
 
@@ -483,8 +482,12 @@ model ExamAnswer {
 
 model AuditLog {
   id            String   @id @default(uuid())
+  // Polymorphic actor — user, centre, student or system — so deliberately a
+  // plain column with NO foreign key. The previous users-only FK made every
+  // candidate-driven audit write (e.g. answers.upsert) fail with an
+  // audit_logs_actor_id_fkey violation.
   actorId       String?  @map("actor_id")
-  /// "user" | "centre" | "system" — who performed the action.
+  /// "user" | "centre" | "student" | "system" — who performed the action.
   actorType     String?  @map("actor_type")
   action        String
   entityType    String   @map("entity_type")
@@ -494,8 +497,6 @@ model AuditLog {
   newValue      Json?    @map("new_value")
   ipAddress     String?  @map("ip_address")
   createdAt     DateTime @default(now()) @map("created_at")
-
-  actor User? @relation("ActorAuditLogs", fields: [actorId], references: [id])
 
   @@index([actorId])
   @@index([entityType, entityId])

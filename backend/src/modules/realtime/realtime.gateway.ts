@@ -68,6 +68,19 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       });
       const principal = await this.principalResolver.resolve(payload);
 
+      // A student token here is always a BUG, never a legitimate observer:
+      // this gateway's only device-presence client (the Student Portal kiosk)
+      // must authenticate with the CENTRE principal. Before this rejection,
+      // a socket that arrived with a candidate's token (e.g. after a mid-exam
+      // reconnect grabbed the wrong slot from the client's token store) fell
+      // through to the user branch below and "connected" as a silent
+      // no-op observer — the laptop vanished from live monitoring (Online /
+      // In Exam = 0) while its candidate kept writing, with nothing on
+      // either end surfacing why. Fail loudly instead.
+      if (principal.principalType === 'student') {
+        throw new UnauthorizedException('Device connections require a CBT centre session — please sign the centre in again.');
+      }
+
       if (principal.principalType === 'centre') {
         const deviceIdentifier = client.handshake.auth?.deviceIdentifier as string | undefined;
         if (!deviceIdentifier) throw new UnauthorizedException('deviceIdentifier is required for a device connection.');

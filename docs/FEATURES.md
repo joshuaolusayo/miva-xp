@@ -501,8 +501,50 @@ Run with `yarn workspace backend prisma:seed` (or `npx prisma db seed` from
   students are **writing now** per centre — `GET /monitoring/centres`
   reports `writingNow` from `IN_PROGRESS` sessions alongside online/in-exam
   device counts), `/attendance` (by-exam and
-  by-centre derived attendance views). Live views poll every 15s and also
+  by-centre derived attendance views, plus a **per-student roster** —
+  `AttendanceRosterService` + `GET /monitoring/exams/:examId/students`
+  returns one row per registered candidate (writing / submitted /
+  time-expired / other-terminal / absent) with centre, device, start/end
+  times; rendered under the by-exam attendance view with status chips and a
+  centre filter). Live views poll every 15s and also
   refetch on socket events (`use-realtime-monitoring.ts`)
+- Device presence socket lives in a root-layout `DeviceConnectionProvider`
+  (student portal) so the connection — and therefore the laptop's ONLINE /
+  IN_EXAMINATION status in monitoring — persists across the whole exam flow
+  (centre list → exam runner → result → next candidate) instead of dropping
+  offline when the candidate navigates into `/exams/[examId]`
+- **Kiosk dual-principal auth** — a CBT kiosk holds TWO sessions at once
+  (centre proves where, candidate proves who), so `POST /auth/refresh` now
+  rotates BOTH chains when both cookies are present and returns the combined
+  payload (`accessToken`/`centre` + `studentAccessToken`/`student`) that
+  SessionHydrator already expected — previously every page reload mid-exam
+  wiped the centre session client-side and dropped the laptop from live
+  monitoring. `?scope=centre` refreshes ONLY the centre chain, and the device
+  socket authenticates exclusively through it (`ensureFreshCentreToken()`),
+  so reconnects mid-exam can never come back holding the candidate's JWT.
+  RealtimeGateway additionally rejects student principals loudly instead of
+  silently admitting them as no-op observer sockets (which is what masked
+  the "Online / In Exam = 0 while writing" failure mode)
+- **Mid-exam seat persistence** — reconnecting a device whose socket blipped
+  mid-exam (page reload, tab crash, network drop, backend restart) now
+  detects the live exam session bound to its prior DeviceSession row and
+  reuses that exact row, keeping the seat IN_EXAMINATION instead of
+  downgrading it to a fresh ONLINE session (which orphaned the binding and
+  dropped the laptop from monitoring's In Exam count); resuming a bound
+  session additionally re-asserts the IN_EXAMINATION status server-side on
+  every paper fetch (`exam-sessions.service` resume path), covering the
+  stale-sweep/backend-restart cases where nothing else would restore it.
+  The resume scan deliberately covers recent DeviceSession rows of ANY
+  status (not just active ones): a socket blip fires disconnect() first —
+  closing the bound row mid-exam — so the reconnect's only surviving
+  evidence is the ExamSession.deviceSessionId pointer; the bound row is
+  revived (IN_EXAMINATION, heartbeat refreshed) rather than replaced
+- **Polymorphic audit actor** — `audit_logs.actor_id` no longer carries a
+  users-only foreign key (the actor may be a user, centre, student or
+  system); candidate-driven writes like `answers.upsert` previously failed
+  every time with an `audit_logs_actor_id_fkey` violation. The list endpoint
+  resolves display labels across the user/student/centre tables instead of
+  relying on a Prisma relation
 
 ### Phase 6 design decisions (resolved while building)
 - **No separate attendance table** — attendance is derived from `ExamSession`
@@ -690,5 +732,5 @@ place so progress is visible at a glance as later phases land.
 - [x] CSV/XLSX exports work — Phase 7
 - [x] Audit logs are generated (for everything built so far)
 - [x] RBAC is enforced (for everything built so far)
-- [x] Automated tests cover critical workflows — Phases 1–6 (121 backend tests incl. monitoring/attendance/alerts debounce + capacity-reached emission; 13 suites, tsc-clean) plus Phase 7 (35 reports/export tests: timeline stats, CSV/XLSX serialisation, report row mapping, aggregation + RBAC/scoping, worker claim→READY/FAILED, retention, download gates) plus Phase 8 (+19: Redis throttler storage, notification recipient/severity/dispatch/ownership rules, HS256 pinning, RedisFaultTolerantThrottlerGuard degraded-mode + exception re-throw — 175 total / 22 suites, tsc-clean) plus the per-period centre-selection rework (+6: `exam-periods.service`, period-gated `centre-selection.util`, rewritten `exam-access`/`exam-sessions` specs — 181 total, tsc-clean) plus the standalone exam-period management (+10: update/attach/remove/delete/findOne rules — 191 total / 23 suites, tsc-clean) plus a `centre-selection.service` spec (+10: window gating, admin-owned lock, self-selection immutability, inactive-centre rejection — 201 total / 24 suites, tsc-clean) plus the write-from-home rework (+9: remote-start authorization/gating in `exam-sessions`, home-declaration rules + mode resolution in `centre-selection.service` — 210 total / 24 suites, tsc-clean) plus the per-period attendance/monitoring fix (+1: remote-row bucketing in `attendance.service` — 211 total / 24 suites, tsc-clean) plus the published-only start gate + reality-based live monitoring (+2: SCHEDULED-start rejection in `exam-sessions`, active-writer surfacing in `monitoring.service` — 213 total / 24 suites, tsc-clean) plus realtime socket push for monitoring state changes (+3: `monitoring.state-changed` events on session start/submit/expire in `exam-sessions.service`, gateway broadcast, frontend query invalidation — 216 total / 24 suites, tsc-clean)
+- [x] Automated tests cover critical workflows — Phases 1–6 (121 backend tests incl. monitoring/attendance/alerts debounce + capacity-reached emission; 13 suites, tsc-clean) plus Phase 7 (35 reports/export tests: timeline stats, CSV/XLSX serialisation, report row mapping, aggregation + RBAC/scoping, worker claim→READY/FAILED, retention, download gates) plus Phase 8 (+19: Redis throttler storage, notification recipient/severity/dispatch/ownership rules, HS256 pinning, RedisFaultTolerantThrottlerGuard degraded-mode + exception re-throw — 175 total / 22 suites, tsc-clean) plus the per-period centre-selection rework (+6: `exam-periods.service`, period-gated `centre-selection.util`, rewritten `exam-access`/`exam-sessions` specs — 181 total, tsc-clean) plus the standalone exam-period management (+10: update/attach/remove/delete/findOne rules — 191 total / 23 suites, tsc-clean) plus a `centre-selection.service` spec (+10: window gating, admin-owned lock, self-selection immutability, inactive-centre rejection — 201 total / 24 suites, tsc-clean) plus the write-from-home rework (+9: remote-start authorization/gating in `exam-sessions`, home-declaration rules + mode resolution in `centre-selection.service` — 210 total / 24 suites, tsc-clean) plus the per-period attendance/monitoring fix (+1: remote-row bucketing in `attendance.service` — 211 total / 24 suites, tsc-clean) plus the published-only start gate + reality-based live monitoring (+2: SCHEDULED-start rejection in `exam-sessions`, active-writer surfacing in `monitoring.service` — 213 total / 24 suites, tsc-clean) plus realtime socket push for monitoring state changes (+3: `monitoring.state-changed` events on session start/submit/expire in `exam-sessions.service`, gateway broadcast, frontend query invalidation) plus the per-student attendance roster (+3: absent derivation from period selections, status-priority ordering, centre/status filtering in `attendance-roster.service` — 225 total / 26 suites, tsc-clean) plus the kiosk dual-principal refresh fix (+4: scope=centre cookie isolation, combined dual-chain rotation, partial-failure survival, all-dead rejection in `auth.controller`) and mid-exam seat persistence (+4: reconnect preserves the bound session + IN_EXAMINATION, fresh-connect regression guard in `devices.service`; resume re-assertion and unbound-session skip in `exam-sessions.service` — 233 total / 26 suites, tsc-clean)
 - [x] Load/concurrency testing passes — Phase 8 (`scripts/load-test-exam-start.ts`, verified live: 80 concurrent starts against capacity 50 → exactly 50 accepted / 30 rejected / 50 active DB rows, ~250 starts/s, p95 ≈ 100ms)

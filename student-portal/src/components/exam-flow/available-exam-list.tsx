@@ -5,10 +5,9 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, CalendarClock, ClipboardList, Home as HomeIcon, Loader2, MapPin } from 'lucide-react';
 import { api, ApiError } from '@/lib/api-client';
+import { getDeviceIdentifier } from '@/lib/device-identifier';
 import { useCentreSessionStore } from '@/store/centre-session-store';
 import type { AvailableExam, ExamSessionSummary } from '@/lib/exam-types';
-
-const DEVICE_ID_STORAGE_KEY = 'miva-cbt-device-identifier';
 
 function ExamStatusBadge({ label, tone }: { label: string; tone: 'active' | 'done' }) {
   return (
@@ -65,8 +64,7 @@ export function AvailableExamList() {
     setStartingExamId(exam.id);
     setError(null);
     try {
-      const deviceIdentifier =
-        typeof window !== 'undefined' ? window.localStorage.getItem(DEVICE_ID_STORAGE_KEY) : null;
+      const deviceIdentifier = getDeviceIdentifier();
       await api.post('/exam-sessions', {
         examId: exam.id,
         ...(atCentre ? { centreId: centre?.id } : {}),

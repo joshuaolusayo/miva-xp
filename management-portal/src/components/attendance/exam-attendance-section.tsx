@@ -5,6 +5,7 @@ import { MonitorSmartphone, UserCheck, UserX } from 'lucide-react';
 import { StatCard } from '@/components/stat-card';
 import { useExams } from '@/hooks/use-exams';
 import { useExamAttendance } from '@/hooks/use-monitoring';
+import { StudentRosterTable } from './student-roster-table';
 
 /** Attendance broken down by examination (spec section 3.7/32). */
 export function ExamAttendanceSection() {
@@ -89,10 +90,18 @@ export function ExamAttendanceSection() {
                     <td className="px-5 py-3.5 text-right tabular-nums">{row.absent}</td>
                   </tr>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        </>
+            </tbody>
+          </table>
+        </div>
+
+        <div className="mt-8">
+          <h3 className="text-sm font-semibold text-foreground mb-1">Students</h3>
+          <p className="text-xs text-muted-foreground mb-4">
+            Every registered candidate for this examination — writing now, finished, or absent.
+          </p>
+          <StudentRosterTable examId={examId} />
+        </div>
+      </>
       )}
     </div>
   );

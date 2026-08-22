@@ -264,6 +264,25 @@ export interface CentreAttendance {
   }[];
 }
 
+export type StudentRosterStatus = ExamSessionStatus | 'ABSENT';
+
+export interface StudentRosterRow {
+  student: { id: string; studentIdentifier: string; name: string };
+  centre: { id: string; centreId: string; name: string } | null;
+  status: StudentRosterStatus;
+  startedAt: string | null;
+  expectedEndAt: string | null;
+  endedAt: string | null;
+  score: number | null;
+  deviceIdentifier: string | null;
+}
+
+export interface ExamStudentRoster {
+  exam: { id: string; code: string; name: string; status: string; scheduledStartAt: string; scheduledEndAt: string };
+  counts: { total: number; writingNow: number; submitted: number; timeExpired: number; otherTerminal: number; absent: number };
+  items: StudentRosterRow[];
+}
+
 export interface OperationalAlertRecord {
   id: string;
   type: OperationalAlertType;

@@ -1,6 +1,6 @@
 import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { CentreStatus, Device, DeviceSession, DeviceSessionStatus, DeviceStatus, Prisma } from '@prisma/client';
+import { CentreStatus, Device, DeviceSession, DeviceSessionStatus, DeviceStatus, ExamSessionStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '@/prisma/prisma.service';
 
 /** No heartbeat/reconnect in this window is treated as a dropped connection (see reconcileStaleDevices). */
@@ -106,6 +106,38 @@ export class DevicesService {
         throw new ForbiddenException(`This centre has reached its concurrent device limit (${centre.maxConcurrentDevices}).`);
       }
 
+      // Resume detection (spec section 71 "reload mid-exam resumes"): if any
+      // recent session of this device is bound to a live exam session, that
+      // exact DeviceSession row must SURVIVE this reconnect —
+      // ExamSession.deviceSessionId points at it, and flipping the seat to a
+      // fresh ONLINE row would orphan the binding and drop the laptop out of
+      // monitoring's "In Exam" count for the rest of the paper. Crucially
+      // this scans RECENT ROWS OF ANY STATUS, not just active ones: a socket
+      // blip fires disconnect() first, which closes the row mid-exam, so the
+      // evidence is gone by the time the automatic reconnect arrives. Reuse
+      // the bound row (reviving it if needed); close out only other strays.
+      const recentSessions = existingDevice
+        ? await tx.deviceSession.findMany({
+            where: { deviceId: existingDevice.id },
+            orderBy: { connectedAt: 'desc' },
+            take: 25,
+            select: { id: true },
+          })
+        : [];
+      const resumableSessionId =
+        recentSessions.length > 0
+          ? (
+              await tx.examSession.findFirst({
+                where: {
+                  deviceSessionId: { in: recentSessions.map((s) => s.id) },
+                  status: ExamSessionStatus.IN_PROGRESS,
+                  expectedEndAt: { gt: new Date() },
+                },
+                select: { deviceSessionId: true },
+              })
+            )?.deviceSessionId ?? null
+          : null;
+
       const device = await tx.device.upsert({
         where: { deviceIdentifier },
         create: {
@@ -116,7 +148,7 @@ export class DevicesService {
         },
         update: {
           centreId,
-          status: DeviceStatus.ONLINE,
+          status: resumableSessionId ? DeviceStatus.IN_EXAMINATION : DeviceStatus.ONLINE,
           lastSeenAt: new Date(),
           ...(metadata !== undefined ? { metadata: metadata as Prisma.InputJsonValue } : {}),
         },
@@ -127,14 +159,32 @@ export class DevicesService {
       // this, the device could end up with two "active" DeviceSession rows,
       // and reconcileStaleDevices() would later flip THIS BRAND-NEW session
       // back to OFFLINE the moment the old, abandoned one goes stale.
+      // (The resumable row — if any — is deliberately spared above.)
       await tx.deviceSession.updateMany({
-        where: { deviceId: device.id, status: { in: ACTIVE_SESSION_STATUSES } },
+        where: {
+          deviceId: device.id,
+          status: { in: ACTIVE_SESSION_STATUSES },
+          ...(resumableSessionId ? { id: { not: resumableSessionId } } : {}),
+        },
         data: { status: DeviceSessionStatus.OFFLINE, disconnectedAt: new Date() },
       });
 
-      const deviceSession = await tx.deviceSession.create({
-        data: { deviceId: device.id, centreId, status: DeviceSessionStatus.ONLINE, ipAddress, userAgent },
-      });
+      const deviceSession = resumableSessionId
+        ? await tx.deviceSession.update({
+            where: { id: resumableSessionId },
+            // Revive: the bound row may be OFFLINE (disconnect() ran during
+            // the blip) or stale — either way the seat is live again now.
+            data: {
+              status: DeviceSessionStatus.IN_EXAMINATION,
+              lastHeartbeatAt: new Date(),
+              disconnectedAt: null,
+              ipAddress,
+              userAgent,
+            },
+          })
+        : await tx.deviceSession.create({
+            data: { deviceId: device.id, centreId, status: DeviceSessionStatus.ONLINE, ipAddress, userAgent },
+          });
 
       return { device, deviceSession };
     });
