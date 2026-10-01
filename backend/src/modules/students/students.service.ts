@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { Prisma } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '@/prisma/prisma.service';
-import { generateTemporaryPassword } from '@/common/utils/password.util';
+import { studentInitialCredentials } from '@/common/utils/password.util';
 import { CreateStudentDto } from './dto/create-student.dto';
 import { UpdateStudentDto } from './dto/update-student.dto';
 import { ListStudentsDto } from './dto/list-students.dto';
@@ -35,14 +35,14 @@ export class StudentsService {
     const existing = await this.prisma.student.findUnique({ where: { studentIdentifier } });
     if (existing) throw new BadRequestException('A student with this identifier already exists.');
 
-    const temporaryPassword = generateTemporaryPassword();
+    const { password: temporaryPassword, mustChangePassword } = studentInitialCredentials();
     const student = await this.prisma.student.create({
       data: {
         studentIdentifier,
         name: dto.name.trim(),
         email: dto.email ? dto.email.toLowerCase().trim() : undefined,
         passwordHash: await bcrypt.hash(temporaryPassword, 12),
-        mustChangePassword: true,
+        mustChangePassword,
       },
       select: PUBLIC_SELECT,
     });
@@ -101,10 +101,10 @@ export class StudentsService {
   /** Rotates credentials (spec section 29-adjacent) and forces re-authentication everywhere. */
   async resetCredentials(id: string): Promise<{ student: unknown; temporaryPassword: string }> {
     await this.findById(id);
-    const temporaryPassword = generateTemporaryPassword();
+    const { password: temporaryPassword, mustChangePassword } = studentInitialCredentials();
     const student = await this.prisma.student.update({
       where: { id },
-      data: { passwordHash: await bcrypt.hash(temporaryPassword, 12), mustChangePassword: true },
+      data: { passwordHash: await bcrypt.hash(temporaryPassword, 12), mustChangePassword },
       select: PUBLIC_SELECT,
     });
     await this.prisma.refreshToken.updateMany({
@@ -126,13 +126,14 @@ export class StudentsService {
           result.skipped += 1;
           continue;
         }
+        const credentials = studentInitialCredentials();
         await this.prisma.student.create({
           data: {
             studentIdentifier,
             name: row.name.trim(),
             email: row.email ? row.email.toLowerCase().trim() : undefined,
-            passwordHash: await bcrypt.hash(generateTemporaryPassword(), 12),
-            mustChangePassword: true,
+            passwordHash: await bcrypt.hash(credentials.password, 12),
+            mustChangePassword: credentials.mustChangePassword,
           },
         });
         result.imported += 1;

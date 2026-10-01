@@ -12,6 +12,7 @@ describe('StudentsService', () => {
   };
 
   beforeEach(async () => {
+    delete process.env.STUDENT_DEFAULT_PASSWORD; // random temp passwords unless a test opts in
     prisma = {
       student: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn(), findMany: jest.fn(), count: jest.fn() },
       $transaction: jest.fn((arg: unknown) => {
@@ -54,6 +55,36 @@ describe('StudentsService', () => {
       await expect(
         service.create({ studentIdentifier: 'MIV/2023/001', name: 'Ade Okafor' }),
       ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  describe('shared default password (STUDENT_DEFAULT_PASSWORD)', () => {
+    afterEach(() => {
+      delete process.env.STUDENT_DEFAULT_PASSWORD;
+    });
+
+    it('uses it for new students and does not force a password change', async () => {
+      process.env.STUDENT_DEFAULT_PASSWORD = 'DemoPass123!';
+      prisma.student.findUnique.mockResolvedValue(null);
+      prisma.student.create.mockResolvedValue({ id: 'student-1' });
+
+      const { temporaryPassword } = await service.create({ studentIdentifier: 'MIV/2024/003', name: 'Ade' });
+
+      expect(temporaryPassword).toBe('DemoPass123!');
+      expect(prisma.student.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ mustChangePassword: false }) }),
+      );
+    });
+
+    it('uses it when resetting credentials too', async () => {
+      process.env.STUDENT_DEFAULT_PASSWORD = 'DemoPass123!';
+      prisma.student.findUnique.mockResolvedValue({ id: 'student-1' });
+      prisma.student.update.mockResolvedValue({ id: 'student-1' });
+      prisma.refreshToken.updateMany.mockResolvedValue({ count: 0 });
+
+      const { temporaryPassword } = await service.resetCredentials('student-1');
+
+      expect(temporaryPassword).toBe('DemoPass123!');
     });
   });
 
