@@ -220,7 +220,22 @@ class ApiClient {
     return this.request<T>(path, { method: 'GET', params });
   }
   /**
-   * Real sign-out: asks the backend to revoke the refresh tokens and clear the
+   * Signs out ONLY the candidate: revokes the student's refresh token and
+   * cookie, leaves the CBT centre's session untouched (the kiosk stays signed
+   * in as the centre so the next candidate can start).
+   */
+  async signOutStudent(): Promise<void> {
+    try {
+      await fetch(`${API_BASE}/auth/student-logout`, { method: 'POST', credentials: 'include' });
+    } catch {
+      /* offline: local state is still cleared by the caller */
+    }
+    this.studentToken = null;
+    this.activeScope = 'centre';
+  }
+
+  /**
+   * Full sign-out (centre AND student): asks the backend to revoke the refresh tokens and clear the
    * httpOnly cookies. Clearing only client state is not enough — the cookie
    * would restore the session on the next page load. Never throws.
    */

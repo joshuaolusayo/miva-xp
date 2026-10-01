@@ -42,12 +42,30 @@ export function ExamPortalEntry() {
   const copy = STATUS_COPY[status];
   const Icon = copy.icon;
 
-  async function signOut() {
+  // Two different actions, depending on WHO is signing out:
+  //  - the CBT centre signs out → the exam session at this kiosk is over, so
+  //    both the centre AND any candidate on it are signed out;
+  //  - a student signs out → only the student goes; the centre stays signed in
+  //    so the next candidate can start.
+  async function signOutCentre() {
     await api.signOutEverywhere();
     clearCentre();
     clearStudent();
     router.push('/');
   }
+
+  async function signOutStudent() {
+    await api.signOutStudent();
+    clearStudent();
+    if (!centre) router.push('/');
+  }
+
+  // Header button: the centre's sign-out when a centre is signed in, else the student's.
+  const headerSignOut = centre ? signOutCentre : signOutStudent;
+  const headerSignOutLabel = centre ? 'Sign out centre' : 'Sign out';
+  // Identity-bar button: the student's sign-out when a student is signed in.
+  const barSignOut = student ? signOutStudent : signOutCentre;
+  const barSignOutLabel = student && centre ? 'Sign out student' : 'Sign out';
 
   // Wait for the page-load session restore (SessionHydrator) before choosing
   // what to show — otherwise a signed-in user briefly sees the "who is signing
@@ -82,10 +100,10 @@ export function ExamPortalEntry() {
             </Link>
             {(centre || student) && (
               <button
-                onClick={signOut}
+                onClick={headerSignOut}
                 className="inline-flex items-center gap-1.5 text-sm text-white/50 hover:text-rose-300 transition-colors"
               >
-                <LogOut className="h-3.5 w-3.5" /> Sign out
+                <LogOut className="h-3.5 w-3.5" /> {headerSignOutLabel}
               </button>
             )}
           </div>
@@ -156,10 +174,10 @@ export function ExamPortalEntry() {
                     </Link>
                   )}
                   <button
-                    onClick={signOut}
+                    onClick={barSignOut}
                     className="inline-flex items-center gap-1.5 font-semibold text-white/50 transition-colors hover:text-rose-300"
                   >
-                    <LogOut className="h-4 w-4" /> Sign out
+                    <LogOut className="h-4 w-4" /> {barSignOutLabel}
                   </button>
                 </div>
               </div>
