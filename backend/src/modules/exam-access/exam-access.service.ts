@@ -66,11 +66,20 @@ export class ExamAccessService {
       decision = { code: 'CLEARED' };
     }
 
+    // On a mismatch, tell the centre admin WHERE the student is meant to write.
+    const expectedCentre =
+      decision.code === 'SELECTION_MISMATCH'
+        ? await this.prisma.centre.findUnique({
+            where: { id: decision.expectedCentreId },
+            select: { id: true, centreId: true, name: true, city: true, state: true },
+          })
+        : null;
+
     return {
       cleared: decision.code === 'CLEARED',
       code: decision.code,
       message: CLEARANCE_MESSAGES[decision.code],
-      ...(decision.code === 'SELECTION_MISMATCH' ? { expectedCentreId: decision.expectedCentreId } : {}),
+      ...(decision.code === 'SELECTION_MISMATCH' ? { expectedCentreId: decision.expectedCentreId, expectedCentre } : {}),
       student: {
         id: student.id,
         studentIdentifier: student.studentIdentifier,

@@ -82,8 +82,8 @@ export function CentreExamList({ centreId }: { centreId: string }) {
                     </span>
                   )}
                 </div>
-                <p className="font-semibold text-foreground truncate mt-0.5">{exam.name}</p>
-                <p className="text-xs text-muted-foreground mt-1 flex items-center gap-1.5">
+                <p className="font-semibold text-foreground break-words mt-0.5">{exam.name}</p>
+                <p className="text-xs text-muted-foreground mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                   <CalendarClock className="h-3.5 w-3.5" />
                   {formatWindow(exam.scheduledStartAt, exam.scheduledEndAt)}
                   <span className="mx-0.5">·</span>

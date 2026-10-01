@@ -93,6 +93,7 @@ describe('ExamAccessService', () => {
       expect(result.cleared).toBe(false);
       expect(result.code).toBe('SELECTION_MISMATCH');
       expect(result.expectedCentreId).toBe('centre-2');
+      expect(prisma.centre.findUnique).toHaveBeenCalled();
     });
 
     it('auto-selects the physical centre while the period is current and no selection exists', async () => {

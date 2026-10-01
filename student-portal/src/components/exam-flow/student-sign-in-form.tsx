@@ -53,7 +53,12 @@ export function StudentSignInForm({
         studentIdentifier: identifier,
       });
       if (!validation.cleared) {
-        setError(validation.message);
+        const expected = validation.expectedCentre;
+        setError(
+          expected
+            ? `${validation.message} Expected centre: ${expected.name} (${expected.centreId}), ${expected.city}, ${expected.state}. Ask the student to go there, or ask a platform administrator to reassign them.`
+            : validation.message,
+        );
         return;
       }
 

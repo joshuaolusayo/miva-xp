@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, ArrowRight, CheckCircle2, ClipboardList, Loader2, LogOut, MonitorPlay, MonitorSmartphone, ShieldAlert, UserRound } from 'lucide-react';
+import { api } from '@/lib/api-client';
 import { useCentreSessionStore } from '@/store/centre-session-store';
 import { useStudentSessionStore } from '@/store/student-session-store';
 import { useDeviceConnection, type DeviceConnectionStatus } from '@/hooks/use-device-connection';
@@ -33,19 +34,35 @@ export function ExamPortalEntry() {
   const student = useStudentSessionStore((s) => s.student);
   const clearStudent = useStudentSessionStore((s) => s.clearSession);
 
+  const centreHydrated = useCentreSessionStore((s) => s.hydrated);
+  const studentHydrated = useStudentSessionStore((s) => s.hydrated);
+  const hydrated = centreHydrated && studentHydrated;
+
   const { status, error: deviceError } = useDeviceConnection();
   const copy = STATUS_COPY[status];
   const Icon = copy.icon;
 
-  function signOut() {
+  async function signOut() {
+    await api.signOutEverywhere();
     clearCentre();
     clearStudent();
     router.push('/');
   }
 
+  // Wait for the page-load session restore (SessionHydrator) before choosing
+  // what to show — otherwise a signed-in user briefly sees the "who is signing
+  // in?" choices on every refresh and thinks they were logged out.
+  if (!hydrated) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-brand-navy text-white/60">
+        <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Restoring your session…
+      </div>
+    );
+  }
+
   return (
     <div
-      className="min-h-screen relative"
+      className="min-h-screen relative overflow-x-clip"
       style={{
         background:
           'radial-gradient(140% 120% at 50% 0%, rgba(18,58,92,0.45) 0%, rgba(8,35,57,0) 55%), linear-gradient(160deg, #051726 0%, #082339 45%, #0d2c48 100%)',
@@ -80,7 +97,7 @@ export function ExamPortalEntry() {
             <h1 className="text-2xl font-bold text-white tracking-tight">
               {centre ? 'Centre exam list' : student ? 'Available examinations' : 'Exam Portal'}
             </h1>
-            <p className="text-sm text-white/50 mt-1.5">
+            <p className="text-sm text-white/50 mt-1.5 break-words">
               {student
                 ? `Signed in as ${student.name} (${student.studentIdentifier}).`
                 : centre
@@ -93,7 +110,7 @@ export function ExamPortalEntry() {
             <div
               className="mb-6 flex flex-col items-start gap-1 rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3.5 backdrop-blur"
             >
-              <p className="text-xs text-white/50">
+              <p className="text-xs text-white/50 break-words max-w-full">
                 Centre: <span className="font-mono text-white/85">{centre.centreId}</span> — {centre.name}
               </p>
               <div className={`flex items-center gap-1.5 text-sm font-medium ${copy.className}`}>
@@ -108,17 +125,17 @@ export function ExamPortalEntry() {
             <div className="mb-5 rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3 backdrop-blur">
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
                 {student && (
-                  <span className="inline-flex items-center gap-2 text-white/85">
-                    <UserRound className="h-4 w-4 text-accent" />
-                    <span className="font-semibold">{student.name}</span>
-                    <span className="font-mono text-xs text-white/50">{student.studentIdentifier}</span>
+                  <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 text-white/85">
+                    <UserRound className="h-4 w-4 shrink-0 text-accent" />
+                    <span className="min-w-0 break-words font-semibold">{student.name}</span>
+                    <span className="min-w-0 break-all font-mono text-xs text-white/50">{student.studentIdentifier}</span>
                   </span>
                 )}
                 {centre && (
-                  <span className="inline-flex items-center gap-2 text-white/85">
-                    <MonitorSmartphone className="h-4 w-4 text-accent" />
-                    <span className="font-mono font-semibold">{centre.centreId}</span>
-                    <span className="text-white/50 hidden sm:inline">{centre.name}</span>
+                  <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 text-white/85">
+                    <MonitorSmartphone className="h-4 w-4 shrink-0 text-accent" />
+                    <span className="min-w-0 break-all font-mono font-semibold">{centre.centreId}</span>
+                    <span className="hidden min-w-0 break-words text-white/50 sm:inline">{centre.name}</span>
                   </span>
                 )}
                 <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-2">

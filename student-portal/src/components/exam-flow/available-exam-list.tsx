@@ -179,14 +179,14 @@ export function AvailableExamList() {
             className="group rounded-2xl border border-border bg-card p-5 shadow-card transition-all hover:shadow-elevated hover:border-primary/30"
           >
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="rounded-md bg-primary/10 px-2 py-0.5 font-mono text-[11px] font-bold uppercase text-primary">
+              <span className="max-w-full break-all rounded-md bg-primary/10 px-2 py-0.5 font-mono text-[11px] font-bold uppercase text-primary">
                 {exam.code}
               </span>
               {inProgress && <ExamStatusBadge label="In progress" tone="active" />}
               {session?.status === 'SUBMITTED' && <ExamStatusBadge label="Completed" tone="done" />}
             </div>
 
-            <p className="mt-2 text-base font-semibold text-foreground">{exam.name}</p>
+            <p className="mt-2 break-words text-base font-semibold text-foreground">{exam.name}</p>
 
             <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
               <span className="inline-flex items-center gap-1.5">

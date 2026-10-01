@@ -16,6 +16,7 @@ import {
   UserRound,
 } from 'lucide-react';
 import { api, ApiError } from '@/lib/api-client';
+import { useCentreSessionStore } from '@/store/centre-session-store';
 import { useStudentSessionStore } from '@/store/student-session-store';
 import type { AvailableExam, ExamPeriod, PeriodWritingStatus } from '@/lib/exam-types';
 
@@ -33,6 +34,7 @@ export function StudentDashboard() {
   const isAuthenticated = useStudentSessionStore((s) => s.isAuthenticated);
   const hydrated = useStudentSessionStore((s) => s.hydrated);
   const clearStudent = useStudentSessionStore((s) => s.clearSession);
+  const clearCentre = useCentreSessionStore((s) => s.clearSession);
 
   const [period, setPeriod] = useState<ExamPeriod | null>(null);
   const [status, setStatus] = useState<PeriodWritingStatus | null>(null);
@@ -102,8 +104,10 @@ export function StudentDashboard() {
     }
   }
 
-  function signOut() {
+  async function signOut() {
+    await api.signOutEverywhere();
     clearStudent();
+    clearCentre();
     router.push('/');
   }
 

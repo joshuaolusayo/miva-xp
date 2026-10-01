@@ -197,8 +197,13 @@ export class AuthController {
   @Post('logout')
   @HttpCode(HttpStatus.OK)
   async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    const token = req.cookies?.[STUDENT_REFRESH_COOKIE_NAME] ?? req.cookies?.[REFRESH_COOKIE_NAME];
-    await this.authService.logout(token);
+    // Revoke BOTH chains: a kiosk browser can hold a centre cookie and a
+    // student cookie at once, and the cookies below are cleared for both, so
+    // leaving either token alive server-side would make logout half-done.
+    await Promise.all([
+      this.authService.logout(req.cookies?.[STUDENT_REFRESH_COOKIE_NAME]),
+      this.authService.logout(req.cookies?.[REFRESH_COOKIE_NAME]),
+    ]);
     res.clearCookie(STUDENT_REFRESH_COOKIE_NAME, { path: REFRESH_COOKIE_PATH });
     res.clearCookie(REFRESH_COOKIE_NAME, { path: REFRESH_COOKIE_PATH });
     return { success: true };

@@ -219,6 +219,21 @@ class ApiClient {
   get<T>(path: string, params?: RequestOptions['params']) {
     return this.request<T>(path, { method: 'GET', params });
   }
+  /**
+   * Real sign-out: asks the backend to revoke the refresh tokens and clear the
+   * httpOnly cookies. Clearing only client state is not enough — the cookie
+   * would restore the session on the next page load. Never throws.
+   */
+  async signOutEverywhere(): Promise<void> {
+    try {
+      await fetch(`${API_BASE}/auth/logout`, { method: 'POST', credentials: 'include' });
+    } catch {
+      /* offline: local state is still cleared by the caller */
+    }
+    this.centreToken = null;
+    this.studentToken = null;
+  }
+
   post<T>(path: string, data?: unknown) {
     return this.request<T>(path, { method: 'POST', body: data ? JSON.stringify(data) : undefined });
   }

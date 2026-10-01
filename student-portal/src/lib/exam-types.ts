@@ -25,6 +25,7 @@ export interface ValidateCentreAccessResult {
   code: string;
   message: string;
   expectedCentreId?: string;
+  expectedCentre?: { id: string; centreId: string; name: string; city: string; state: string } | null;
   student: { id: string; studentIdentifier: string; name: string };
   exam: { id: string; code: string; name: string };
 }
