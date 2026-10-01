@@ -209,6 +209,21 @@ export class AuthController {
     return { success: true };
   }
 
+  /**
+   * Signs out ONLY the candidate. After an exam at a CBT centre the kiosk must
+   * drop the student but stay signed in as the centre so the next candidate can
+   * start — the general /logout above clears both cookies and would also end
+   * the centre's session.
+   */
+  @Public()
+  @Post('student-logout')
+  @HttpCode(HttpStatus.OK)
+  async studentLogout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    await this.authService.logout(req.cookies?.[STUDENT_REFRESH_COOKIE_NAME]);
+    res.clearCookie(STUDENT_REFRESH_COOKIE_NAME, { path: REFRESH_COOKIE_PATH });
+    return { success: true };
+  }
+
   @UseGuards(RolesGuard)
   @ApiBearerAuth()
   @Post('change-password')
